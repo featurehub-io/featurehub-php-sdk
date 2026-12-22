@@ -4,24 +4,34 @@ declare(strict_types=1);
 
 namespace FeatureHub\Sdk\Store;
 
+use InvalidArgumentException;
+
 /**
  * The environment whose features a store is asked for.
  */
 final class StoreTarget
 {
-    /** what every FeatureHub SDK uses for an API key that names no environment */
-    private const UNKNOWN_ENVIRONMENT = '3ea0f571-c153-48bf-9543-df76c6f9ca50';
-
     public readonly string $environmentId;
 
+    /**
+     * @throws InvalidArgumentException if it is several API keys, or names no environment
+     */
     public function __construct(public readonly string $apiKey)
     {
+        if (preg_match('/[\s,]/', $apiKey) === 1) {
+            throw new InvalidArgumentException('FeatureHub needs a single API key, for one environment');
+        }
         // "portfolio/environment/key" or "environment/key"
         $parts = explode('/', $apiKey);
         $this->environmentId = match (count($parts)) {
             2 => $parts[0],
             3 => $parts[1],
-            default => self::UNKNOWN_ENVIRONMENT,
+            default => '',
         };
+        if ($this->environmentId === '') {
+            throw new InvalidArgumentException(
+                'the FeatureHub API key names no environment, so there are no features stored for it',
+            );
+        }
     }
 }

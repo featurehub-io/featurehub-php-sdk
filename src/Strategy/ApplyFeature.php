@@ -13,7 +13,7 @@ use FeatureHub\Sdk\Strategy\Matchers\SemanticVersionMatcher;
 use FeatureHub\Sdk\Strategy\Matchers\StringMatcher;
 
 /**
- * Finds the rollout strategy that applies to a context (rollout-strategies.yaml 2.0.0 in featurehub-sdk-docs).
+ * Finds the rollout strategy that applies to a context (rollout-strategies.yaml 2.1.0 in featurehub-sdk-docs).
  *
  * @internal
  */

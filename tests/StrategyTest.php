@@ -70,6 +70,32 @@ final class StrategyTest extends TestCase
         $this->assertSame($expected, self::strategyMatches($type, $conditional, [$value], $supplied));
     }
 
+    /** rollout-strategies.yaml matchers.invalid_date_vectors */
+    public function testOnlyRealDatesAreDates(): void
+    {
+        $notDates = [
+            '2020-13-45', '2020-00-10', '2020-02-30', '2021-02-29', '2020-04-31', '2020-02-30T10:00:00Z',
+            '2021-05-05T24:00:00Z', '2021-05-05T10:60:00Z', '2021-05-05T23:59:60Z', '2021-05-05T10:00:00+24:00',
+            '2021-05-05T10:00:00+05:75', '2021-05-05T10:00:00+99:99',
+        ];
+        $dates = ['2020-02-29', '2021-05-05T23:59:59Z', '2021-05-05T10:00:00+23:59'];
+        foreach (['DATE', 'DATETIME'] as $type) {
+            foreach ($notDates as $supplied) {
+                $this->assertFalse(self::strategyMatches($type, 'NOT_EQUALS', ['2000-01-01'], $supplied), $supplied);
+            }
+            foreach ($dates as $supplied) {
+                $this->assertTrue(self::strategyMatches($type, 'NOT_EQUALS', ['2000-01-01'], $supplied), $supplied);
+            }
+        }
+    }
+
+    public function testAnUnknownAttributeTypeNeverMatches(): void
+    {
+        foreach (['EQUALS', 'NOT_EQUALS', 'EXCLUDES'] as $conditional) {
+            $this->assertFalse(self::strategyMatches('FLAVOUR', $conditional, ['tofu'], 'tofu'));
+        }
+    }
+
     /** @return list<array{string, string, bool}> */
     public static function regexes(): array
     {
@@ -82,6 +108,12 @@ final class StrategyTest extends TestCase
             ['\/', '/', true],
             ['\A', 'A', true], // means nothing in JavaScript
             ['(', '(', false],
+            // rollout-strategies.yaml matchers.regex_vectors
+            ['^[\w-\.]+$', 'kwong-pastry.co', true],
+            ['^[\w-.]+$', 'kwong-pastry.co', true],
+            ['^a\_b$', 'a_b', true],
+            ['^a[^]b$', "a\nb", true],
+            ['^\s$', "\u{a0}", true],
             // a hyphen beside a set of characters is only a hyphen
             ['^[\w-.]+@omu$', 'ling.ling-kwong@omu', true],
             ['^[\w-\.]+$', 'ling.kwong-', true],
@@ -100,14 +132,12 @@ final class StrategyTest extends TestCase
             ['^[^[]$', '[', false],
             ['^[.a\.]$', '.', true],
             ['^[=a=]$', '=', true],
-            ['^\s$', "\u{a0}", true],
             ['^[\s]$', "\u{feff}", true],
             ['^\s$', "\u{180e}", false],
             ['\S', "\u{a0}\u{3000}\t\v", false],
             ['[\S]', "\u{a0}\u{3000}\t\v", false],
             ['^[^\S]$', "\u{2003}", true],
             ['^\S+$', 'หลิงหลิง', true],
-            ['a\_b', 'a_b', true],
             ['[a', 'a', false],
             ['ling\\', 'ling', false],
         ];

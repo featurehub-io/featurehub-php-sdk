@@ -57,13 +57,14 @@ final class FeatureHubProvider extends AbstractProvider
     /**
      * @param string|null $apiKey a client evaluated API key (one containing a *); if null, the environment variable
      *     FEATUREHUB_CLIENT_API_KEY
-     * @param FeatureStore|array<FeatureStore> $stores at least one. With several, each one's features replace those
-     *     of the stores before it, except where an earlier store has a newer version of a feature
+     * @param FeatureStore|array<FeatureStore> $stores at least one. With several, the features are those of the last
+     *     one that has any, whatever their versions: the stores before it are only used until then
      * @param float $refreshInterval how many seconds a long running process (a queue worker, Swoole, FrankenPHP...)
      *     uses the features it has before checking the stores for changes, or retrying them if they failed; 0 checks
      *     whenever a flag is resolved
      *
-     * @throws InvalidArgumentException if there is no API key, it is a server evaluated one, or there are no stores
+     * @throws InvalidArgumentException if there is not a single API key, it is a server evaluated one or names
+     *     no environment, or there are no stores
      */
     public function __construct(
         ?string $apiKey,
@@ -332,17 +333,17 @@ final class FeatureHubProvider extends AbstractProvider
 
     private function refresh(): void
     {
-        $changed = false;
-        foreach ($this->stores as $i => $store) {
+        // from the last, as it is the one to use if it has had any features
+        foreach (array_reverse($this->stores, true) as $i => $store) {
+            $held = $this->stored[$i] ?? null;
             try {
-                $held = $this->stored[$i] ?? null;
-                if ($held !== null && in_array($store->sha($this->target), [null, $held->sha], true)) {
-                    continue; // unchanged, or lost from the store, when the ones held are still the best there are
-                }
-                $loaded = $store->load($this->target);
-                if ($loaded !== null) {
-                    $this->stored[$i] = $loaded;
-                    $changed = true;
+                // null: lost from the store, when the ones held are still the best there are
+                if ($held === null || !in_array($store->sha($this->target), [null, $held->sha], true)) {
+                    $loaded = $store->load($this->target);
+                    if ($loaded !== null) {
+                        $this->features = $this->byKey($loaded);
+                        $this->stored[$i] = $held = $loaded;
+                    }
                 }
             } catch (Throwable $e) {
                 $this->logger?->error('failed to read features from {store}: {message}', [
@@ -351,9 +352,9 @@ final class FeatureHubProvider extends AbstractProvider
                     'exception' => $e,
                 ]);
             }
-        }
-        if ($changed) {
-            $this->features = $this->combine();
+            if ($held !== null) {
+                return;
+            }
         }
     }
 
@@ -374,22 +375,16 @@ final class FeatureHubProvider extends AbstractProvider
     /**
      * @return array<array-key, FeatureState>
      */
-    private function combine(): array
+    private function byKey(StoredFeatures $stored): array
     {
         $features = [];
-        ksort($this->stored);
-        foreach ($this->stored as $stored) {
-            $earlier = $features;
-            $features = [];
-            foreach ($stored->features as $json) {
-                $feature = FeatureState::fromJson($json);
-                if ($feature === null) {
-                    $this->logger?->warning('ignoring an invalid feature in a store');
-                    continue;
-                }
-                $held = $earlier[$feature->key] ?? null;
-                $features[$feature->key] = $held !== null && $held->version > $feature->version ? $held : $feature;
+        foreach ($stored->features as $json) {
+            $feature = FeatureState::fromJson($json);
+            if ($feature === null) {
+                $this->logger?->warning('ignoring an invalid feature in a store');
+                continue;
             }
+            $features[$feature->key] = $feature;
         }
 
         return $features;
