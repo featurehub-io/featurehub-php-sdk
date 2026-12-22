@@ -7,6 +7,7 @@ namespace FeatureHub\Sdk\Store;
 use Closure;
 use Predis\ClientInterface;
 use Redis;
+use Throwable;
 use UnexpectedValueException;
 
 /**
@@ -20,26 +21,32 @@ use UnexpectedValueException;
  */
 final class RedisFeatureStore implements FeatureStore
 {
+    private Redis|ClientInterface|null $connected = null;
+
     /**
      * @param Redis|ClientInterface|Closure(): (Redis|ClientInterface) $client a closure is only called when features
-     *     are first needed, and a failure to connect in it is handled like any other failure of the store
+     *     are first needed, and a failure to connect in it is handled like any other failure of the store. It is called
+     *     again after a failure, which a long running process needs with phpredis: once that has failed to reconnect,
+     *     it does not try again
      */
     public function __construct(
-        private Redis|ClientInterface|Closure $client,
+        private readonly Redis|ClientInterface|Closure $client,
         private readonly string $prefix = 'featurehub',
     ) {
     }
 
     public function sha(StoreTarget $target): ?string
     {
-        return self::text($this->client()->get($this->featuresKey($target) . '_sha'));
+        $key = $this->featuresKey($target) . '_sha';
+
+        return self::text($this->read(fn (Redis|ClientInterface $client) => $client->get($key)));
     }
 
     public function load(StoreTarget $target): ?StoredFeatures
     {
         $key = $this->featuresKey($target);
         // read together, as writers set them together: the sha is always that of these features
-        $values = $this->client()->mget([$key . '_sha', $key]);
+        $values = $this->read(fn (Redis|ClientInterface $client) => $client->mget([$key . '_sha', $key]));
         $sha = self::text($values[0] ?? null);
         $json = self::text($values[1] ?? null);
         if ($sha === null || $json === null) {
@@ -59,13 +66,16 @@ final class RedisFeatureStore implements FeatureStore
         return $this->prefix . '_' . $target->environmentId;
     }
 
-    private function client(): Redis|ClientInterface
+    /** @param Closure(Redis|ClientInterface): mixed $command */
+    private function read(Closure $command): mixed
     {
-        if ($this->client instanceof Closure) {
-            $this->client = ($this->client)();
+        $this->connected ??= $this->client instanceof Closure ? ($this->client)() : $this->client;
+        try {
+            return $command($this->connected);
+        } catch (Throwable $e) {
+            $this->connected = null;
+            throw $e;
         }
-
-        return $this->client;
     }
 
     /** phpredis gives false for a missing key, and Predis null */

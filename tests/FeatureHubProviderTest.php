@@ -18,6 +18,7 @@ use OpenFeature\OpenFeatureAPI;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
+use ReflectionMethod;
 
 final class FeatureHubProviderTest extends TestCase
 {
@@ -265,6 +266,45 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertTrue($provider->isReady());
     }
 
+    public function testBecomesReadyOnceAStoreOutOfReachAtTheStartCanBeRead(): void
+    {
+        $store = new ArrayStore([self::feature('ling', 'STRING', 'mango')]);
+        $store->failing = true;
+        $provider = new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0);
+        $client = self::client($provider);
+        $this->assertSame('PROVIDER_NOT_READY', $client->getStringDetails('ling', '')
+            ->getError()?->getResolutionErrorCode()->getValue());
+
+        $store->failing = false;
+        $this->assertSame('mango', $client->getStringValue('ling', ''));
+        $this->assertTrue($provider->isReady());
+    }
+
+    public function testRefreshesEveryFiveSecondsByDefault(): void
+    {
+        $parameters = (new ReflectionMethod(FeatureHubProvider::class, '__construct'))->getParameters();
+        $defaults = [];
+        foreach ($parameters as $parameter) {
+            if ($parameter->isDefaultValueAvailable()) {
+                $defaults[$parameter->getName()] = $parameter->getDefaultValue();
+            }
+        }
+
+        $this->assertSame(5.0, $defaults['refreshInterval']);
+    }
+
+    public function testChecksAgainOnceTheRefreshIntervalHasPassed(): void
+    {
+        $store = new ArrayStore([self::feature('ling', 'STRING', 'mango')]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0.2));
+        $client->getStringValue('ling', '');
+        $store->write([self::feature('ling', 'STRING', 'durian')], 'sha-2');
+        $this->assertSame('mango', $client->getStringValue('ling', ''));
+
+        usleep(250_000);
+        $this->assertSame('durian', $client->getStringValue('ling', ''));
+    }
+
     public function testReadsNothingUntilNeededAndThenOnlyOnceInTheRefreshInterval(): void
     {
         $store = new ArrayStore([self::feature('ling', 'STRING', 'x')]);
@@ -295,8 +335,9 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('mango', $client->getStringValue('ling', ''));
         $this->assertSame(['load', 'sha'], $store->calls);
 
-        $store->write([self::feature('ling', 'STRING', 'durian')], 'sha-2');
+        $store->write([self::feature('ling', 'STRING', 'durian'), self::feature('uni', 'STRING', 'new')], 'sha-2');
         $this->assertSame('durian', $client->getStringValue('ling', ''));
+        $this->assertSame('new', $client->getStringValue('uni', ''));
         $this->assertSame('gone', $client->getStringValue('orm', 'gone'));
     }
 
@@ -322,6 +363,9 @@ final class FeatureHubProviderTest extends TestCase
         $store->failing = false;
         $store->write(null, '');
         $this->assertSame('mango', $client->getStringValue('ling', ''));
+
+        $store->write([self::feature('ling', 'STRING', 'durian')], 'sha-2');
+        $this->assertSame('durian', $client->getStringValue('ling', ''));
     }
 
     public function testSeveralStores(): void
@@ -374,6 +418,13 @@ final class FeatureHubProviderTest extends TestCase
             'server evaluated key' => ['omu&co/a1b2c3/ling', [new ArrayStore()], 'client evaluated'],
             'no stores' => [self::API_KEY, [], 'at least one'],
         ];
+    }
+
+    public function testNegativeRefreshInterval(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('cannot be negative');
+        new FeatureHubProvider(self::API_KEY, new ArrayStore(), refreshInterval: -1);
     }
 
     /** @param list<ArrayStore> $stores */

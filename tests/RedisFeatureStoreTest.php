@@ -105,11 +105,82 @@ final class RedisFeatureStoreTest extends TestCase
         $this->assertSame('鄺玲玲', $provider->resolveStringValue('ling', '')->getValue());
     }
 
+    #[DataProvider('clients')]
+    public function testKeepsItsFeaturesWhenRedisHoldsNoneItCanRead(Closure $connect): void
+    {
+        $this->write(self::FEATURES, 'sha-1');
+        $provider = new FeatureHubProvider($this->apiKey(), new RedisFeatureStore($connect), 0);
+        $this->assertTrue($provider->isReady());
+
+        $this->write('{not json', 'sha-2');
+        $this->assertSame('หลิงหลิง', $provider->resolveStringValue('ling', '')->getValue());
+
+        $this->redis->del("featurehub_{$this->environmentId}");
+        $this->assertSame('หลิงหลิง', $provider->resolveStringValue('ling', '')->getValue());
+
+        $this->write(str_replace('หลิงหลิง', '鄺玲玲', self::FEATURES), 'sha-3');
+        $this->assertSame('鄺玲玲', $provider->resolveStringValue('ling', '')->getValue());
+    }
+
+    /** it only ever reads, so it works with a login that allows nothing else */
+    #[DataProvider('clients')]
+    public function testNeedsOnlyToRead(Closure $connect): void
+    {
+        $user = $this->environmentId;
+        $this->redis->executeRaw(
+            ['ACL', 'SETUSER', $user, 'on', '>ormkorn', '~featurehub_*', 'resetchannels', '-@all', '+get', '+mget'],
+        );
+        try {
+            $login = function () use ($connect, $user): Redis|Client {
+                $client = $connect();
+                if ($client instanceof Redis) {
+                    $client->auth([$user, 'ormkorn']);
+
+                    return $client;
+                }
+
+                return new Client([
+                    'host' => getenv('REDIS_HOST'),
+                    'port' => self::port(),
+                    'username' => $user,
+                    'password' => 'ormkorn',
+                ]);
+            };
+            $provider = new FeatureHubProvider($this->apiKey(), new RedisFeatureStore($login), 0);
+            $this->assertFalse($provider->isReady());
+            $this->assertSame(0, $this->redis->exists("featurehub_{$this->environmentId}"));
+
+            $this->write(self::FEATURES, 'sha-1');
+            $this->assertSame('หลิงหลิง', $provider->resolveStringValue('ling', '')->getValue());
+            $this->write(str_replace('หลิงหลิง', '鄺玲玲', self::FEATURES), 'sha-2');
+            $this->assertSame('鄺玲玲', $provider->resolveStringValue('ling', '')->getValue());
+        } finally {
+            $this->redis->executeRaw(['ACL', 'DELUSER', $user]);
+        }
+    }
+
     public function testUnreadableFeatures(): void
     {
         $this->write('{not json', 'sha-1');
         $this->expectException(UnexpectedValueException::class);
         (new RedisFeatureStore($this->redis))->load(new StoreTarget($this->apiKey()));
+    }
+
+    #[DataProvider('clients')]
+    public function testConnectsAgainAfterFailing(Closure $connect): void
+    {
+        $this->write(self::FEATURES, 'sha-1');
+        $connections = 0;
+        $store = new RedisFeatureStore(function () use ($connect, &$connections): Redis|Client {
+            // nothing listens on port 1, and a Predis client only finds out when it is used
+            return ++$connections === 1 ? new Client(['host' => '127.0.0.1', 'port' => 1]) : $connect();
+        });
+        $provider = new FeatureHubProvider($this->apiKey(), $store, 0);
+
+        $this->assertFalse($provider->isReady());
+        $this->assertTrue($provider->isReady());
+        $this->assertTrue($provider->isReady());
+        $this->assertSame(2, $connections);
     }
 
     public function testRedisThatCannotBeReached(): void
