@@ -1,0 +1,24 @@
+# The todo server, the Redis it reads features from, and the service that keeps them up to date there. Set
+# FEATUREHUB_EDGE_URL and FEATUREHUB_CLIENT_API_KEY, then: docker compose up --build
+services:
+  redis:
+    image: redis:7.2-alpine
+
+  state-service:
+    build: ../../state-service
+    environment:
+      FEATUREHUB_EDGE_URL:
+      FEATUREHUB_CLIENT_API_KEY:
+      FEATUREHUB_REDIS_URL: redis://redis:6379
+    depends_on: [redis]
+    restart: unless-stopped
+
+  todo-server:
+    build:
+      context: ../..
+      dockerfile: examples/todo-server/Dockerfile
+    environment:
+      FEATUREHUB_CLIENT_API_KEY:
+      FEATUREHUB_REDIS_URL: redis://redis:6379
+    ports: ["8099:8099"]
+    depends_on: [redis]

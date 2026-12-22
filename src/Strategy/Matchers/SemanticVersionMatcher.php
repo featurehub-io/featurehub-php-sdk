@@ -4,44 +4,49 @@ declare(strict_types=1);
 
 namespace FeatureHub\Sdk\Strategy\Matchers;
 
-use Composer\Semver\Comparator;
-use FeatureHub\Sdk\Enum\RolloutStrategyAttributeConditional;
-use FeatureHub\Sdk\Strategy\RolloutStrategyAttribute;
+use FeatureHub\Sdk\Strategy\Conditional;
+use FeatureHub\Sdk\Strategy\JsValue;
+use FeatureHub\Sdk\Strategy\SemVer;
+use FeatureHub\Sdk\Strategy\SemVerRange;
 use FeatureHub\Sdk\Strategy\StrategyMatcher;
 
-class SemanticVersionMatcher implements StrategyMatcher
+/**
+ * Versions, compared by SemVer precedence; the values of INCLUDES and EXCLUDES are node-semver ranges.
+ *
+ * @internal
+ */
+final class SemanticVersionMatcher implements StrategyMatcher
 {
-    public function match(string $suppliedValue, RolloutStrategyAttribute $attr): bool
+    public function convert(string|int|float|bool $supplied): ?SemVer
     {
-        $vals = $attr->getStrValues();
-
-        return match ($attr->getConditional()) {
-            RolloutStrategyAttributeConditional::Includes,
-            RolloutStrategyAttributeConditional::Equals
-                => $this->anyMatch($vals, fn(string $x) => Comparator::equalTo($suppliedValue, $x)),
-            RolloutStrategyAttributeConditional::Excludes,
-            RolloutStrategyAttributeConditional::NotEquals
-                => !$this->anyMatch($vals, fn(string $x) => Comparator::equalTo($suppliedValue, $x)),
-            RolloutStrategyAttributeConditional::Greater
-                => $this->anyMatch($vals, fn(string $x) => Comparator::greaterThan($suppliedValue, $x)),
-            RolloutStrategyAttributeConditional::GreaterEquals
-                => $this->anyMatch($vals, fn(string $x) => Comparator::greaterThanOrEqualTo($suppliedValue, $x)),
-            RolloutStrategyAttributeConditional::Less
-                => $this->anyMatch($vals, fn(string $x) => Comparator::lessThan($suppliedValue, $x)),
-            RolloutStrategyAttributeConditional::LessEquals
-                => $this->anyMatch($vals, fn(string $x) => Comparator::lessThanOrEqualTo($suppliedValue, $x)),
-            default => false,
-        };
+        return SemVer::tryParse(JsValue::toString($supplied));
     }
 
-    /** @param string[] $vals */
-    private function anyMatch(array $vals, callable $predicate): bool
+    public function match(mixed $supplied, Conditional $conditional, array $values): bool
     {
-        foreach ($vals as $v) {
-            if ($predicate($v)) {
-                return true;
+        assert($supplied instanceof SemVer);
+        $satisfies = match ($conditional) {
+            Conditional::Includes, Conditional::Excludes =>
+                fn (string $value) => SemVerRange::tryParse($value)?->test($supplied),
+            Conditional::Equals, Conditional::NotEquals =>
+                fn (string $value) => SemVer::tryParse($value)?->compareTo($supplied) === 0,
+            Conditional::StartsWith, Conditional::EndsWith, Conditional::Regex => null,
+            default => function (string $value) use ($supplied, $conditional) {
+                $version = SemVer::tryParse($value);
+
+                return $version !== null && $conditional->ordered($supplied->compareTo($version));
+            },
+        };
+        if ($satisfies === null) {
+            return false;
+        }
+
+        foreach ($values as $value) {
+            if ($satisfies(JsValue::toString($value)) === true) {
+                return !$conditional->isExclusion();
             }
         }
-        return false;
+
+        return $conditional->isExclusion();
     }
 }

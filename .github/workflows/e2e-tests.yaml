@@ -1,0 +1,166 @@
+name: e2e-tests
+
+# end to end tests: runs the todo server example (examples/todo-server), which only reads features from Redis, with the
+# state service (state-service) keeping them there from a FeatureHub party server, and drives it with the JavaScript
+# SDK's todo-server tests, once with the state service streaming and once with it polling.
+#
+# It starts on every pull request (and each push to one), but waits for approval before running anything: the job uses
+# the `e2e` environment, whose required reviewers (the fh-core-committers team) approve it from the pull request's
+# checks or the Actions tab. Waiting for approval, or failing, never blocks a merge, as long as `e2e-tests` is not
+# added to the required checks of a branch protection rule or ruleset (only checks named there are enforced). A newer
+# push cancels a run still waiting.
+#
+# Setup (once): Settings -> Environments -> `e2e`, tick "Required reviewers" and add the fh-core-committers team, which
+# needs read access to the repository. The `GHCR_TOKEN` secret (read access to the FeatureHub packages) comes from the
+# organisation. Without the required reviewers it runs without waiting: GitHub only offers them for a private repository
+# on an Enterprise plan.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: e2e-tests (${{ matrix.mode }})
+    # the environment's required reviewers must approve each run before it starts
+    environment: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: streaming
+            state-service-env: -e FEATUREHUB_CONNECT_TYPE=streaming
+            tests-env: ""
+          - mode: polling
+            state-service-env: -e FEATUREHUB_CONNECT_TYPE=active -e FEATUREHUB_CONNECT_INTERVAL=5s
+            # how long the tests wait for the todo server to see a change, in milliseconds
+            tests-env: -e FEATUREHUB_POLLING_INTERVAL=5000
+    permissions:
+      contents: read
+      packages: read # to pull the FeatureHub images from GHCR
+    services:
+      partyserver:
+        image: featurehub/party-server:latest
+        ports:
+          - 8085:8085
+          - 8701:8701
+      redis:
+        image: redis:7.2-alpine
+    env:
+      FEATUREHUB_BASE_URL: http://partyserver:8085
+      FEATUREHUB_EDGE_URL: http://partyserver:8085
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Build the todo server and state service images
+        run: |
+          docker build -t todo-server:e2e -f examples/todo-server/Dockerfile . &
+          todo=$!
+          docker build -t state-service:e2e state-service
+          wait $todo
+
+      - name: Wait for party-server to be ready
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8701/health/liveness > /dev/null 2>&1; then
+              echo "party-server is ready"
+              exit 0
+            fi
+            echo "  attempt $i/60 - not ready yet, retrying in 2s"
+            sleep 2
+          done
+          echo "party-server did not become ready in time"
+          exit 1
+
+      - name: Set up FeatureHub and write the env file the servers need
+        run: |
+          mkdir adk-env
+          docker run --rm \
+            --network ${{ job.container.network }} \
+            -v "$PWD/adk-env:/opt/e2e" \
+            -e WRITE_ENV_FOR_E2E=/opt/e2e/server.env \
+            -e DEBUG=true \
+            -e FEATUREHUB_BASE_URL \
+            -e FEATUREHUB_EDGE_URL \
+            --name featurehub-setup \
+            ghcr.io/featurehub-io/featurehub-io/featurehub:main-adk-e2e \
+            /bin/bash -c "pnpm run test --tags '@demoexamples'"
+          # features only reach Redis with the client evaluated key
+          grep -v FEATUREHUB_SERVER_API_KEY adk-env/server.env > adk-env/client.env
+          grep -q FEATUREHUB_CLIENT_API_KEY adk-env/client.env
+
+      - name: Run the state service and the todo server
+        run: |
+          docker run -d \
+            --network ${{ job.container.network }} \
+            --env-file adk-env/client.env \
+            -e FEATUREHUB_REDIS_URL=redis://redis:6379 \
+            ${{ matrix.state-service-env }} \
+            --name state-service \
+            state-service:e2e
+          docker run -d \
+            --network ${{ job.container.network }} \
+            --env-file adk-env/client.env \
+            -e FEATUREHUB_REDIS_URL=redis://redis:6379 \
+            -p 8099:8099 \
+            --name todo-server \
+            todo-server:e2e
+
+      - name: Wait for the todo server to be ready
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8099/health/readiness > /dev/null 2>&1; then
+              echo "todo-server is ready"
+              exit 0
+            fi
+            echo "  attempt $i/30 - not ready yet, retrying in 2s"
+            sleep 2
+          done
+          echo "todo-server did not become ready in time"
+          exit 1
+
+      - name: Run the JavaScript todo-server tests
+        # this step can hang, so force a timeout
+        timeout-minutes: 10
+        run: |
+          docker run --rm \
+            --network ${{ job.container.network }} \
+            --env-file adk-env/client.env \
+            -e APP_SERVER_URL=http://todo-server:8099 \
+            ${{ matrix.tests-env }} \
+            --name todo-tests \
+            ghcr.io/featurehub-io/featurehub-javascript-sdk:main \
+            /bin/bash -c "cd examples/todo-server-tests && pnpm run test"
+
+      - name: Print logs on failure
+        if: failure()
+        run: |
+          echo "=== party-server logs ==="
+          docker logs ${{ job.services.partyserver.id }} || true
+          echo "=== state-service logs ==="
+          docker logs state-service || true
+          echo "=== todo-server logs ==="
+          docker logs todo-server || true
+
+      - name: Tear down
+        if: always()
+        run: docker rm -f todo-server state-service featurehub-setup todo-tests 2>/dev/null || true

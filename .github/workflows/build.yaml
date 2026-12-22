@@ -1,0 +1,69 @@
+name: Build and test
+
+on:
+  pull_request:
+    branches: [main]
+
+  # Allows you to run this workflow manually from the Actions tab
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["8.2", "8.3", "8.4", "8.5"]
+    services:
+      redis:
+        image: redis:7.2-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, redis
+          coverage: none
+      - name: Validate composer.json
+        run: composer validate --strict
+      # there is no lock file, as this is a library: each PHP version gets the newest versions it supports
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress
+      - name: Static analysis
+        run: composer analyse -- --no-progress
+      - name: Test
+        # the Redis tests are skipped without REDIS_HOST
+        env:
+          REDIS_HOST: 127.0.0.1
+        run: composer test
+
+  # builds the images, so a change that breaks them fails the build. They aren't pushed
+  docker:
+    name: docker (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: todo-server
+            command: docker build -f examples/todo-server/Dockerfile .
+          - image: state-service
+            command: docker build state-service
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: ${{ matrix.command }}
