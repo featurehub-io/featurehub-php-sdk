@@ -129,6 +129,10 @@ The targeting key of the evaluation context is FeatureHub's user key. The attrib
 attribute can be matched by a custom strategy. Attributes are strings, numbers, booleans, `DateTime`s or lists of
 those.
 
+Regular expressions in strategies are JavaScript's, as in every FeatureHub SDK. The exception is a lookbehind that can
+match text of different lengths: PHP never matches one of unlimited length, such as `(?<=a+)`, and older versions of PHP
+refuse others too, such as `(?<=a{1,2})`.
+
 | FeatureHub type | OpenFeature methods                     |
 |-----------------|-----------------------------------------|
 | `BOOLEAN`       | `getBooleanValue`                       |

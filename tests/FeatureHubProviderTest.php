@@ -415,6 +415,17 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('2nd', $client->getStringValue('ling', ''));
     }
 
+    /** featurehub-protocol.yaml update_rule_other_feature */
+    public function testTheLastOfARepeatedKeyIsUsed(): void
+    {
+        $store = new ArrayStore([
+            ['id' => 'old', 'version' => 9] + self::feature('ling', 'STRING', 'mango'),
+            ['id' => 'new', 'version' => 1] + self::feature('ling', 'STRING', 'durian'),
+        ]);
+        $this->assertSame('durian', self::client(new FeatureHubProvider(self::API_KEY, $store))
+            ->getStringValue('ling', ''));
+    }
+
     public function testAFeatureMadeAgainHasItsNewValue(): void
     {
         $store = new ArrayStore([['id' => 'old', 'version' => 9] + self::feature('ling', 'STRING', 'mango')]);
