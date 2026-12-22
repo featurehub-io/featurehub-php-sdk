@@ -38,6 +38,19 @@ final class EnvironmentInterceptorTest extends TestCase
         $this->assertNull($interceptor->intercept(self::feature('ling', 'STRING')));
     }
 
+    public function testABlankVariableOnlyOverridesAString(): void
+    {
+        putenv('FEATUREHUB_OVERRIDE_FEATURES=true');
+        $interceptor = new EnvironmentInterceptor();
+        foreach (['', ' '] as $blank) {
+            putenv("FEATUREHUB_orm=$blank");
+            foreach (['BOOLEAN', 'NUMBER', 'JSON'] as $type) {
+                $this->assertNull($interceptor->intercept(self::feature('orm', $type)));
+            }
+            $this->assertSame($blank, $interceptor->intercept(self::feature('orm', 'STRING'))?->value);
+        }
+    }
+
     public function testDoesNothingOtherwise(): void
     {
         putenv('FEATUREHUB_orm=true');

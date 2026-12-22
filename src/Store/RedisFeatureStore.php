@@ -7,6 +7,7 @@ namespace FeatureHub\Sdk\Store;
 use Closure;
 use Predis\ClientInterface;
 use Redis;
+use RedisException;
 use Throwable;
 use UnexpectedValueException;
 
@@ -69,9 +70,17 @@ final class RedisFeatureStore implements FeatureStore
     /** @param Closure(Redis|ClientInterface): mixed $command */
     private function read(Closure $command): mixed
     {
-        $this->connected ??= $this->client instanceof Closure ? ($this->client)() : $this->client;
+        $client = $this->connected ??= $this->client instanceof Closure ? ($this->client)() : $this->client;
         try {
-            return $command($this->connected);
+            if (!$client instanceof Redis) {
+                return $command($client);
+            }
+            // phpredis gives false for an error Redis replies with, such as a missing password, as for a missing key
+            $client->clearLastError();
+            $value = $command($client);
+            $error = $client->getLastError();
+
+            return $error === null ? $value : throw new RedisException($error);
         } catch (Throwable $e) {
             $this->connected = null;
             throw $e;

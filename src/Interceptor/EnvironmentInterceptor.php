@@ -8,7 +8,8 @@ use FeatureHub\Sdk\FeatureState;
 
 /**
  * Takes the value of a feature from the environment variable FEATUREHUB_<feature key>, with any spaces in the key
- * replaced by underscores, when FEATUREHUB_OVERRIDE_FEATURES is "true".
+ * replaced by underscores, when FEATUREHUB_OVERRIDE_FEATURES is "true". One that is blank only overrides a string: it
+ * is not a value of any other type.
  */
 final class EnvironmentInterceptor implements ValueInterceptor
 {
@@ -25,7 +26,7 @@ final class EnvironmentInterceptor implements ValueInterceptor
             return null;
         }
         $value = self::env('FEATUREHUB_' . str_replace(' ', '_', $feature->key));
-        if ($value === null) {
+        if ($value === null || ($feature->type !== FeatureState::STRING && trim($value) === '')) {
             return null;
         }
 

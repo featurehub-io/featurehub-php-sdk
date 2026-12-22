@@ -13,6 +13,12 @@ use FeatureHub\Sdk\Strategy\StrategyMatcher;
  */
 class StringMatcher implements StrategyMatcher
 {
+    /** what \s matches in JavaScript, and everything else, for use in a character class */
+    private const SPACES = '\x09-\x0d\x20\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}'
+        . '\x{feff}';
+    private const NOT_SPACES = '\x{0}-\x08\x0e-\x1f\x21-\x{9f}\x{a1}-\x{167f}\x{1681}-\x{1fff}\x{200b}-\x{2027}'
+        . '\x{202a}-\x{202e}\x{2030}-\x{205e}\x{2060}-\x{2fff}\x{3001}-\x{fefe}\x{ff00}-\x{10ffff}';
+
     public function convert(string|int|float|bool $supplied): ?string
     {
         return JsValue::toString($supplied);
@@ -59,21 +65,80 @@ class StringMatcher implements StrategyMatcher
      */
     private static function found(string $pattern, string $text): bool
     {
-        // what JavaScript writes differently: \uXXXX, \v (only a vertical tab), and letters with no meaning after a
-        // backslash, some of which PCRE gives one
-        $pattern = preg_replace_callback(
-            '/\\\\(u[0-9a-fA-F]{4}|.)/s',
-            fn (array $m) => match (true) {
-                strlen($m[1]) === 5 => '\x{' . substr($m[1], 1) . '}',
-                $m[1] === 'v' => '\x0b',
-                ctype_alpha($m[1]) && !str_contains('bBdDwWsSnrtfcxk', $m[1]) => $m[1],
-                default => $m[0],
-            },
-            $pattern,
-        );
+        $pattern = self::toPcre($pattern);
 
         // (*UTF) rather than the u modifier, which would make \d and \w match more than ASCII. The delimiter cannot
         // be in a sensible pattern; where it is, the pattern is not valid
         return @preg_match("\x01(*UTF)(*ANYCRLF)$pattern\x01D", $text) === 1;
+    }
+
+    /** Rewrites what PCRE reads differently from JavaScript, or refuses */
+    private static function toPcre(string $pattern): string
+    {
+        preg_match_all('/\\\\(?:u[0-9a-fA-F]{4}|.)|./su', $pattern, $matches);
+        $tokens = $matches[0];
+        $pcre = '';
+        while (($token = array_shift($tokens)) !== null) {
+            if ($token !== '[') {
+                $pcre .= self::escapeToPcre($token, false);
+                continue;
+            }
+
+            $negated = ($tokens[0] ?? null) === '^';
+            if ($negated) {
+                array_shift($tokens);
+            }
+            if (($tokens[0] ?? null) === ']') {
+                // [] is nothing and [^] is anything, where PCRE takes the ] to be in the class
+                array_shift($tokens);
+                $pcre .= $negated ? '[\x{0}-\x{10ffff}]' : '(?!)';
+                continue;
+            }
+            $pcre .= ($negated ? '[^' : '[') . self::classToPcre($tokens);
+        }
+
+        return $pcre;
+    }
+
+    /**
+     * The rest of a character class, up to and including its ], which is taken from the tokens.
+     *
+     * @param list<string> $tokens
+     */
+    private static function classToPcre(array &$tokens): string
+    {
+        $pcre = '';
+        while (($from = array_shift($tokens)) !== null) {
+            if ($from === ']') {
+                return $pcre . ']';
+            }
+            $pcre .= self::escapeToPcre($from, true);
+            if (($tokens[0] ?? null) === '-' && ($tokens[1] ?? ']') !== ']') {
+                [, $to] = array_splice($tokens, 0, 2);
+                // not a range if either side is a set of characters, as in [\w-.]: PCRE refuses that
+                $isRange = array_intersect([$from, $to], ['\d', '\D', '\w', '\W', '\s', '\S']) === [];
+                $pcre .= ($isRange ? '-' : '\-') . self::escapeToPcre($to, true);
+            }
+        }
+
+        return $pcre;
+    }
+
+    private static function escapeToPcre(string $token, bool $inClass): string
+    {
+        return match (true) {
+            // only themselves in a class, where PCRE has [:alpha:], [.a.] and [=a=]
+            $inClass && in_array($token, ['[', '-', ':', '.', '='], true) => '\\' . $token,
+            $token[0] !== '\\' || $token === '\\' => $token,
+            // \uXXXX
+            strlen($token) === 6 => '\x{' . substr($token, 2) . '}',
+            $token === '\s' => $inClass ? self::SPACES : '[' . self::SPACES . ']',
+            $token === '\S' => $inClass ? self::NOT_SPACES : '[' . self::NOT_SPACES . ']',
+            // only a vertical tab
+            $token === '\v' => '\x0b',
+            // letters with no meaning after a backslash, some of which PCRE gives one
+            ctype_alpha($token[1]) && !str_contains('bBdDwWnrtfcxk', $token[1]) => $token[1],
+            default => $token,
+        };
     }
 }

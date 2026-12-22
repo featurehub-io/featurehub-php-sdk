@@ -52,6 +52,10 @@ final class StrategyTest extends TestCase
             ['DATETIME', 'EQUALS', '2021-05-05T10:00:00Z', '2021-05-05 10:00:00Z', false],
             ['DATE', 'EQUALS', '2020-06-15', 1592179200000, false],
             ['DATE', 'NOT_EQUALS', '2020-06-15', '2020-02-30', false],
+            ['DATETIME', 'EQUALS', '2021-05-05T10:00:00Z', '2021-05-05T15:45:00+0545', true],
+            ['DATETIME', 'NOT_EQUALS', '2021-05-05T10:00:00Z', '2021-05-05T10:00:00+99:99', false],
+            ['DATETIME', 'NOT_EQUALS', '2021-05-05T10:00:00Z', '2021-05-05T10:00:00+24:00', false],
+            ['DATETIME', 'NOT_EQUALS', '2021-05-05T10:00:00Z', '2021-05-05T10:00:00-05:60', false],
         ];
     }
 
@@ -78,6 +82,34 @@ final class StrategyTest extends TestCase
             ['\/', '/', true],
             ['\A', 'A', true], // means nothing in JavaScript
             ['(', '(', false],
+            // a hyphen beside a set of characters is only a hyphen
+            ['^[\w-.]+@omu$', 'ling.ling-kwong@omu', true],
+            ['^[\w-\.]+$', 'ling.kwong-', true],
+            ['^[.-\w]+$', 'ling.kwong-', true],
+            ['^[\w-a-z]$', 'z', true],
+            ['^[\w-+-.]$', ',', false],
+            ['^[\d+-.]$', ',', true], // + to . is still a range
+            ['^[a-c-]+$', 'b-', true],
+            ['^[a-c]$', '-', false],
+            ['^[-c]$', 'b', false],
+            // [] is nothing, [^] is anything and [ is only itself in a class
+            ['^[^]$', "\n", true],
+            ['[]', 'ling', false],
+            ['^[^]]$', 'l]', true],
+            ['^[[:alpha:]$', ':', true],
+            ['^[^[]$', '[', false],
+            ['^[.a\.]$', '.', true],
+            ['^[=a=]$', '=', true],
+            ['^\s$', "\u{a0}", true],
+            ['^[\s]$', "\u{feff}", true],
+            ['^\s$', "\u{180e}", false],
+            ['\S', "\u{a0}\u{3000}\t\v", false],
+            ['[\S]', "\u{a0}\u{3000}\t\v", false],
+            ['^[^\S]$', "\u{2003}", true],
+            ['^\S+$', 'หลิงหลิง', true],
+            ['a\_b', 'a_b', true],
+            ['[a', 'a', false],
+            ['ling\\', 'ling', false],
         ];
     }
 

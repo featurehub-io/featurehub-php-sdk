@@ -82,6 +82,9 @@ The function is called again if Redis fails. A long running process that uses ph
 failed to reconnect it does not try again, so a connection you pass in yourself would never recover. Predis reconnects
 by itself.
 
+With Swoole, do not share the connection with the rest of your application, as two coroutines cannot use one at the same
+time. The provider only reads from one coroutine at a time.
+
 For a password or TLS, configure the Redis client you pass in. With Predis:
 
 ```php
@@ -155,8 +158,9 @@ use FeatureHub\Sdk\Interceptor\EnvironmentInterceptor;
 $provider->addInterceptor(new EnvironmentInterceptor());
 ```
 
-With `FEATUREHUB_OVERRIDE_FEATURES=true`, `FEATUREHUB_<feature key>` then overrides that feature. Implement
-`ValueInterceptor` for your own. Add `allowLockOverride: false` to leave locked features alone.
+With `FEATUREHUB_OVERRIDE_FEATURES=true`, `FEATUREHUB_<feature key>` then overrides that feature, unless
+it is blank and the feature is not a string. Implement `ValueInterceptor` for your own. Add `allowLockOverride: false`
+to leave locked features alone.
 
 ## Other stores
 

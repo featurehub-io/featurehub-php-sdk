@@ -52,6 +52,8 @@ final class FeatureHubProvider extends AbstractProvider
 
     private float $nextRefresh = 0;
 
+    private bool $refreshing = false;
+
     /**
      * @param string|null $apiKey a client evaluated API key (one containing a *); if null, the environment variable
      *     FEATUREHUB_CLIENT_API_KEY
@@ -308,10 +310,28 @@ final class FeatureHubProvider extends AbstractProvider
      */
     private function features(): ?array
     {
-        if (hrtime(true) / 1e9 < $this->nextRefresh) {
+        // only one coroutine reads the stores at a time, as they cannot share a connection. Meanwhile the others use
+        // the features held, or wait for the first
+        while ($this->refreshing && $this->features === null && self::letOthersRun()) {
+        }
+        if ($this->refreshing || hrtime(true) / 1e9 < $this->nextRefresh) {
             return $this->features;
         }
 
+        $this->refreshing = true;
+        try {
+            $this->refresh();
+        } finally {
+            $this->refreshing = false;
+            // counted from now, so a store that is slow to fail does not slow down every flag
+            $this->nextRefresh = hrtime(true) / 1e9 + $this->refreshInterval;
+        }
+
+        return $this->features;
+    }
+
+    private function refresh(): void
+    {
         $changed = false;
         foreach ($this->stores as $i => $store) {
             try {
@@ -335,10 +355,20 @@ final class FeatureHubProvider extends AbstractProvider
         if ($changed) {
             $this->features = $this->combine();
         }
-        // counted from now, so a store that is slow to fail does not slow down every flag
-        $this->nextRefresh = hrtime(true) / 1e9 + $this->refreshInterval;
+    }
 
-        return $this->features;
+    /** Waits a moment, in a Swoole coroutine. Anywhere else that would block the rest, so it returns false */
+    private static function letOthersRun(): bool
+    {
+        foreach (['Swoole\\Coroutine', 'OpenSwoole\\Coroutine'] as $coroutine) {
+            if (class_exists($coroutine, false) && $coroutine::getCid() > 0) {
+                $coroutine::sleep(0.001);
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

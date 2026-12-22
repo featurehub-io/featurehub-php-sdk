@@ -17,7 +17,7 @@ use FeatureHub\Sdk\Strategy\JsValue;
 final class DateMatcher extends StringMatcher
 {
     private const PATTERN =
-        '/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/D';
+        '/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?$/D';
 
     public function __construct(private readonly bool $withTime)
     {

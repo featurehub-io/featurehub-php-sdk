@@ -6,6 +6,7 @@ namespace FeatureHub\Sdk\Tests;
 
 use DateTime;
 use FeatureHub\Sdk\FeatureHubProvider;
+use Fiber;
 use FeatureHub\Sdk\FeatureState;
 use FeatureHub\Sdk\Interceptor\InterceptedValue;
 use FeatureHub\Sdk\Interceptor\ValueInterceptor;
@@ -314,6 +315,30 @@ final class FeatureHubProviderTest extends TestCase
         $client->getStringValue('ling', '');
         $client->getStringValue('ling', '');
         $this->assertSame(['load'], $store->calls);
+    }
+
+    /** as with Swoole's coroutines, which cannot use the store's connection at the same time */
+    public function testOnlyOneFiberReadsTheStoresAtATime(): void
+    {
+        $store = new ArrayStore([self::feature('ling', 'STRING', 'mango')]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', ''));
+
+        $store->write([self::feature('ling', 'STRING', 'durian')], 'sha-2');
+        $store->calls = [];
+        $store->suspending = true;
+        $fiber = new Fiber(fn () => $client->getStringValue('ling', ''));
+        $fiber->start();
+        $this->assertSame(['sha'], $store->calls);
+        $this->assertSame('mango', $client->getStringValue('ling', ''));
+        $this->assertSame(['sha'], $store->calls);
+
+        while (!$fiber->isTerminated()) {
+            $fiber->resume();
+        }
+        $this->assertSame('durian', $fiber->getReturn());
+        $store->suspending = false;
+        $this->assertSame('durian', $client->getStringValue('ling', ''));
     }
 
     public function testAFailingStoreIsNotRetriedForEveryFlag(): void
