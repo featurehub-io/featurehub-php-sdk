@@ -73,6 +73,9 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     config.close();
     store.close();
     server.close();
-    process.exit(0);
+    server.closeAllConnections();
+    // not process.exit() here: the store is still writing the updates it has received, and the process ends once it has.
+    // This is for a Redis that does not answer, and is within the 10 seconds Docker allows
+    setTimeout(() => process.exit(1), 8000).unref();
   });
 }
