@@ -31,15 +31,11 @@ If you run it yourself instead, it needs only `FEATUREHUB_CLIENT_API_KEY` and `F
 
 The tests are the JavaScript SDK's
 [todo-server-tests](https://github.com/featurehub-io/featurehub-javascript-sdk/tree/main/examples/todo-server-tests).
-They change features in FeatureHub, then check the titles this server gives. There are two ways the changes can reach
-Redis:
-
-- **The tests write them.** Run the todo server and Redis, without the state service, and give the tests the same Redis
-  in `FEATUREHUB_REDIS_URL`.
-- **The state service writes them.** Run everything, and leave `FEATUREHUB_REDIS_URL` unset for the tests.
+They change features in FeatureHub, which the state service writes to Redis, then check the titles this server gives.
+With everything running as above:
 
 ```bash
 cd featurehub-javascript-sdk/examples/todo-server-tests
-FEATUREHUB_REDIS_URL=redis://localhost:6379 APP_SERVER_URL=http://localhost:8099 \
+APP_SERVER_URL=http://localhost:8099 \
   FEATUREHUB_EDGE_URL=... FEATUREHUB_CLIENT_API_KEY=... pnpm run test
 ```
