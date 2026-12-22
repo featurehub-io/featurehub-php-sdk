@@ -78,6 +78,10 @@ new RedisFeatureStore(function () {
 });
 ```
 
+The function is called again if Redis fails. A long running process that uses phpredis needs that: once phpredis has
+failed to reconnect it does not try again, so a connection you pass in yourself would never recover. Predis reconnects
+by itself.
+
 For a password or TLS, configure the Redis client you pass in. With Predis:
 
 ```php
