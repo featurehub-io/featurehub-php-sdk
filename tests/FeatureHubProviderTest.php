@@ -393,21 +393,35 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('durian', $client->getStringValue('ling', ''));
     }
 
-    public function testSeveralStores(): void
+    public function testTheLastStoreWithFeaturesWins(): void
     {
-        $newer = ['version' => 5] + self::feature('newer', 'STRING', 'first');
-        $first = new ArrayStore([$newer, self::feature('same', 'STRING', 'first'), self::feature('only', 'STRING', '1')]);
-        $second = new ArrayStore([self::feature('newer', 'STRING', '2nd'), self::feature('same', 'STRING', '2nd')]);
-        $second->failing = true;
+        $newer = ['version' => 5] + self::feature('ling', 'STRING', 'first');
+        $first = new ArrayStore([$newer, self::feature('only', 'STRING', '1')]);
+        $second = new ArrayStore();
         $provider = new FeatureHubProvider(self::API_KEY, [$first, $second], refreshInterval: 0);
         $client = self::client($provider);
-
-        $this->assertSame('first', $client->getStringValue('same', ''));
+        $this->assertSame('first', $client->getStringValue('ling', ''));
+        $second->failing = true;
+        $this->assertSame('first', $client->getStringValue('ling', ''));
 
         $second->failing = false;
-        $this->assertSame('2nd', $client->getStringValue('same', ''));
-        $this->assertSame('first', $client->getStringValue('newer', ''));
+        $second->write([self::feature('ling', 'STRING', '2nd')], 'sha-1');
+        $this->assertSame('2nd', $client->getStringValue('ling', ''));
         $this->assertSame('', $client->getStringValue('only', ''));
+
+        // even once it is lost, or the other changes
+        $second->write(null, '');
+        $first->write([['version' => 9] + $newer], 'sha-2');
+        $this->assertSame('2nd', $client->getStringValue('ling', ''));
+    }
+
+    public function testAFeatureMadeAgainHasItsNewValue(): void
+    {
+        $store = new ArrayStore([['id' => 'old', 'version' => 9] + self::feature('ling', 'STRING', 'mango')]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', ''));
+        $store->write([['id' => 'new', 'version' => 1] + self::feature('ling', 'STRING', 'durian')], 'sha-2');
+        $this->assertSame('durian', $client->getStringValue('ling', ''));
     }
 
     public function testInvalidFeaturesAreSkipped(): void
@@ -441,6 +455,8 @@ final class FeatureHubProviderTest extends TestCase
             'no key' => [null, [new ArrayStore()], 'needs an API key'],
             'empty key' => [' ', [new ArrayStore()], 'needs an API key'],
             'server evaluated key' => ['omu&co/a1b2c3/ling', [new ArrayStore()], 'client evaluated'],
+            'no environment' => ['ling*orm', [new ArrayStore()], 'names no environment'],
+            'several keys' => ['a1b2c3/ling*, d4e5f6/orm*', [new ArrayStore()], 'a single API key'],
             'no stores' => [self::API_KEY, [], 'at least one'],
         ];
     }

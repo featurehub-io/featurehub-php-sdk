@@ -165,8 +165,8 @@ to leave locked features alone.
 ## Other stores
 
 Implement `FeatureHub\Sdk\Store\FeatureStore` to read features from somewhere else. You can give the provider several
-stores: each one's features replace those of the stores before it, except where an earlier one has a newer version of a
-feature.
+stores: it uses the features of the last one that has any, whatever their versions, and the stores before it only until
+then. So put Redis last, after a store of your own with features to start from.
 
 ## Example
 
