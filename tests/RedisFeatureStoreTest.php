@@ -12,7 +12,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Predis\Client;
+use Predis\Response\ServerException;
 use Redis;
+use RedisException;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -154,6 +156,39 @@ final class RedisFeatureStoreTest extends TestCase
             $this->assertSame('หลิงหลิง', $provider->resolveStringValue('ling', '')->getValue());
             $this->write(str_replace('หลิงหลิง', '鄺玲玲', self::FEATURES), 'sha-2');
             $this->assertSame('鄺玲玲', $provider->resolveStringValue('ling', '')->getValue());
+        } finally {
+            $this->redis->executeRaw(['ACL', 'DELUSER', $user]);
+        }
+    }
+
+    /** phpredis does not throw it */
+    #[DataProvider('clients')]
+    public function testAnErrorFromRedisIsAFailure(Closure $connect): void
+    {
+        $this->write(self::FEATURES, 'sha-1');
+        $user = $this->environmentId;
+        $this->redis->executeRaw(['ACL', 'SETUSER', $user, 'on', '>ormkorn', '~*', '-@all', '+hello', '+client']);
+        $client = $connect();
+        if ($client instanceof Redis) {
+            $client->auth([$user, 'ormkorn']);
+        } else {
+            $parameters = ['host' => getenv('REDIS_HOST'), 'port' => self::port()];
+            $client = new Client($parameters + ['username' => $user, 'password' => 'ormkorn']);
+        }
+        $store = new RedisFeatureStore($client);
+        $target = new StoreTarget($this->apiKey());
+        try {
+            foreach (['sha', 'load'] as $method) {
+                try {
+                    $store->$method($target);
+                    $this->fail("$method did not fail");
+                } catch (RedisException | ServerException $e) {
+                    $this->assertStringContainsString('NOPERM', $e->getMessage());
+                }
+            }
+            // and it is not taken for the next command's
+            $this->redis->executeRaw(['ACL', 'SETUSER', $user, '+get']);
+            $this->assertSame('sha-1', $store->sha($target));
         } finally {
             $this->redis->executeRaw(['ACL', 'DELUSER', $user]);
         }
