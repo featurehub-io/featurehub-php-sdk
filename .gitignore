@@ -1,5 +1,7 @@
 /vendor/
+/examples/todo-server/vendor/
 composer.lock
+node_modules/
 .phpunit.cache/
 .idea/
 *.swp

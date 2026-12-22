@@ -1,192 +1,173 @@
-# Official FeatureHub PHP SDK
+# FeatureHub PHP SDK
 
-## Overview
-To control the feature flags from the FeatureHub Admin console, either create a SaaS account at [app.featurehub.io](https://app.featurehub.io) (free 30-day trial) or install the app using our guide [here](https://docs.featurehub.io/featurehub/latest/installation.html)
+An [OpenFeature](https://openfeature.dev) provider for [FeatureHub](https://featurehub.io).
 
-PHP 8.1+ is required.
+PHP keeps nothing between requests, so this SDK never connects to FeatureHub. It reads your features from a store you
+already have, such as Redis, and evaluates their rollout strategies in your application. Something else keeps the store
+up to date: either the [state service](state-service) in this repository, or any other application of yours that uses a
+FeatureHub SDK with its Redis store.
 
-## SDK installation
+```
+FeatureHub  ──►  state service, or another FeatureHub SDK  ──►  Redis  ──►  your PHP application
+```
+
+## Installation
+
+PHP 8.2 or later is required.
 
 ```bash
 composer require featurehub/php-sdk
 ```
 
-## Options to get feature updates
+To read from Redis you also need either the [phpredis](https://github.com/phpredis/phpredis) extension or
+[Predis](https://github.com/predis/predis) (`composer require predis/predis`).
 
-There are 2 ways to request for feature updates via this SDK:
+## Getting started
 
-- **Polling client (GET request updates)** - *Recommended for PHP*
-
-    In this mode you can set an interval (from 0 - just once) to any number of seconds between polling. This is the recommended approach for PHP's request lifecycle, where each request typically creates a fresh SDK instance, polls once, and evaluates features.
-
-- **SSE (Server Sent Events) streaming**
-
-    A thin streaming implementation using Guzzle. This is more suitable for long-running PHP processes (e.g. workers, daemons). For typical web requests, polling is preferred.
-
-## Quick start
-
-### Connecting to FeatureHub
-There are 3 steps to connecting:
-1) Copy FeatureHub API Key from the FeatureHub Admin Console
-2) Create FeatureHub config
-3) Check FeatureHub Repository readiness and request feature state
-
-#### 1. API Key from the FeatureHub Admin Console
-Find and copy your API Key from the FeatureHub Admin Console on the API Keys page -
-you will use this in your code to configure feature updates for your environments.
-It should look similar to this: `default/71ed3c04-122b-4312-9ea8-06b2b8d6ceac/fsTmCrcZZoGyl56kPHxfKAkbHrJ7xZMKO3dlBiab5IqUXjgKvqpjxYdI8zdXiJqYCpv92Jrki0jY5taE`.
-There are two options - a Server Evaluated API Key and a Client Evaluated API Key. More on this [here](https://docs.featurehub.io/#_client_and_server_api_keys)
-
-Client Side evaluation is intended for use in secure environments (such as microservices) and is intended for rapid client side evaluation, per request for example.
-
-Server Side evaluation is more suitable when you are using an _insecure client_ (e.g. command line tool). This also means you evaluate one user per client.
-
-#### 2. Create FeatureHub config:
-
-Create `FeatureHubConfig`. You need to provide the API Key and the URL of the FeatureHub Edge server.
+You need a **client evaluated** API key (one containing a `*`), from the API Keys page of the FeatureHub Admin Console,
+and at least one store:
 
 ```php
-use FeatureHub\Sdk\FeatureHubConfig;
+use FeatureHub\Sdk\FeatureHubProvider;
+use FeatureHub\Sdk\Store\RedisFeatureStore;
+use OpenFeature\implementation\flags\Attributes;
+use OpenFeature\implementation\flags\EvaluationContext;
+use OpenFeature\OpenFeatureAPI;
 
-$edgeUrl = 'http://localhost:8085/';
-$clientEvalKey = 'default/3f7a1a34-642b-4054-a82f-1ca2d14633ed/aH0l9TDXzauYq6rKQzVUPwbzmzGRqe*oPqyYqhUlVC50RxAzSmx';
+$redis = new Predis\Client('redis://localhost:6379');
 
-$config = new FeatureHubConfig($edgeUrl, [$clientEvalKey]);
-$config->init();
-```
+$api = OpenFeatureAPI::getInstance();
+$api->setProvider(new FeatureHubProvider('default/my-environment-id/my*key', new RedisFeatureStore($redis)));
 
-By default, this SDK will use the streaming edge service. To use the polling client instead (recommended for PHP web requests):
+$client = $api->getClient('my-application', '1.0');
+$context = new EvaluationContext('user-1234', new Attributes(['country' => 'new_zealand', 'plan' => 'premium']));
 
-```php
-$config->usePollingEdgeService(30);
-// OR
-$config->usePollingEdgeService(); // uses environment variable FEATUREHUB_POLL_INTERVAL or default of 30
-```
-
-In this case it is configured for requesting an update every 30 seconds.
-
-For single-request usage (poll once and evaluate):
-
-```php
-$config->usePollingEdgeService(0); // interval of 0 = poll once only
-$config->init();
-```
-
-#### 3. Check FeatureHub Repository readiness and request feature state
-
-Check for FeatureHub Repository readiness:
-```php
-if ($config->repository()->isReady()) {
-    // do something
+if ($client->getBooleanValue('new-checkout', false, $context)) {
+    // ...
 }
 ```
 
-If you are not intending to use rollout strategies, you can pass empty context to the SDK:
+Pass `null` as the API key to take it from the environment variable `FEATUREHUB_CLIENT_API_KEY`.
+
+A server evaluated API key is refused: its features are already evaluated for a single user, so they cannot be shared.
+
+## Redis
+
+The keys and their format are the same in every FeatureHub SDK that has a Redis store:
+
+| Key                               |                              |
+|-----------------------------------|------------------------------|
+| `<prefix>_<environment id>`       | a JSON array of the features |
+| `<prefix>_<environment id>_sha`   | a hash of their versions     |
+
+The prefix is `featurehub` unless you change it, which you must do in whatever writes the features too:
 
 ```php
-function nameArg(FeatureHubConfig $config): string
-{
-    if ($config->newContext()->buildSync()->feature('FEATURE_TITLE_TO_UPPERCASE')->getFlag()) {
-        return "HELLO WORLD";
-    }
-    return "hello world";
-}
+new RedisFeatureStore($redis, prefix: 'my-prefix');
 ```
 
-If you are using rollout strategies and targeting rules, they are all determined by the active _user context_. In this example we pass `userKey` to the context:
+phpredis connects as soon as you ask it to. Give the store a function to connect only when a feature is first needed,
+and to fall back to your default values if Redis cannot be reached:
 
 ```php
-function nameArg(string $name, FeatureHubConfig $config): string
-{
-    $ctx = $config->newContext()->userKey($name)->build();
-    if ($ctx->feature('FEATURE_TITLE_TO_UPPERCASE')->getFlag()) {
-        return "HELLO WORLD";
-    }
-    return "hello world";
-}
+new RedisFeatureStore(function () {
+    $redis = new Redis();
+    $redis->connect('localhost', 6379, timeout: 1);
+
+    return $redis;
+});
 ```
 
-## Context attributes
-
-You can set various attributes on the context for use with rollout strategies:
+For a password or TLS, configure the Redis client you pass in. With Predis:
 
 ```php
-$ctx = $config->newContext()
-    ->userKey('user@example.com')
-    ->sessionKey('session-id')
-    ->country(StrategyAttributeCountryName::NewZealand)
-    ->device(StrategyAttributeDeviceName::Mobile)
-    ->platform(StrategyAttributePlatformName::Android)
-    ->version('1.2.3')
-    ->attributeValues('warehouse_id', ['city', 'smaller-city'])
-    ->build();
+$redis = new Predis\Client([
+    'scheme' => 'tls',
+    'host' => 'my-redis',
+    'port' => 6380,
+    'username' => 'my-user', // if Redis has users
+    'password' => getenv('REDIS_PASSWORD'),
+    'ssl' => ['cafile' => '/etc/ssl/my-ca.pem'], // for a private certificate authority
+]);
 ```
 
-## Feature value types
+With phpredis:
 
 ```php
-// Boolean / flag
-$flag = $ctx->feature('MY_FLAG')->getFlag();       // ?bool
-$enabled = $ctx->feature('MY_FLAG')->isEnabled();   // bool (false if null)
-
-// String
-$value = $ctx->feature('MY_STRING')->getString();   // ?string
-
-// Number
-$number = $ctx->feature('MY_NUMBER')->getNumber();  // int|float|null
-
-// JSON
-$json = $ctx->feature('MY_JSON')->getRawJson();     // ?string (raw JSON)
-
-// Convenience methods on context
-$ctx->getFlag('MY_FLAG');       // ?bool
-$ctx->getBoolean('MY_FLAG');    // ?bool
-$ctx->getString('MY_STRING');   // ?string
-$ctx->getNumber('MY_NUMBER');   // int|float|null
-$ctx->getRawJson('MY_JSON');    // ?string
-$ctx->getJson('MY_JSON');       // mixed (decoded JSON)
-$ctx->isEnabled('MY_FLAG');     // bool
-$ctx->isSet('MY_FLAG');         // bool
-$ctx->exists('MY_FLAG');        // bool
+$redis = new Redis();
+$redis->connect('tls://my-redis', 6380, timeout: 1, context: ['stream' => ['cafile' => '/etc/ssl/my-ca.pem']]);
+$redis->auth(['my-user', getenv('REDIS_PASSWORD')]);
 ```
 
-## Value interceptors
+Do not set a serializer, compression or key prefix on the Redis client. Redis Cluster is not supported.
 
-You can override feature values using environment variables. This is useful for local development and testing.
+## When features are read
+
+- Nothing is read until the first flag is evaluated. All the features are then read at once, and used for the rest of
+  the request.
+- A long running process, such as a queue worker, Swoole or FrankenPHP's worker mode, checks for changes every 5
+  seconds, when a flag is evaluated. Change that with `refreshInterval: 30` (in seconds). A failed store is retried
+  after the same interval.
+- If a store fails, or is emptied, the features already read are kept, and the failure is logged to the
+  `Psr\Log\LoggerInterface` given as `logger:`. With no features at all, evaluations return your default value with the
+  error `PROVIDER_NOT_READY`.
+
+`$provider->isReady()` tells you whether there are any features, for a health check.
+
+## Evaluation
+
+The targeting key of the evaluation context is FeatureHub's user key. The attributes `country`, `device`, `platform`,
+`version` and `session` are the ones FeatureHub knows about; the enums `StrategyAttributeCountryName`,
+`StrategyAttributeDeviceName` and `StrategyAttributePlatformName` have the values the first three can take. Any other
+attribute can be matched by a custom strategy. Attributes are strings, numbers, booleans, `DateTime`s or lists of
+those.
+
+| FeatureHub type | OpenFeature methods                     |
+|-----------------|-----------------------------------------|
+| `BOOLEAN`       | `getBooleanValue`                       |
+| `STRING`        | `getStringValue`                        |
+| `NUMBER`        | `getIntegerValue`, `getFloatValue`      |
+| `JSON`          | `getObjectValue` (it must be an object) |
+
+The `...Details` methods also give:
+
+| Reason            |                                                                                             |
+|-------------------|---------------------------------------------------------------------------------------------|
+| `STATIC`          | the feature's default value                                                                 |
+| `TARGETING_MATCH` | a strategy matched; the variant is its id                                                   |
+| `SPLIT`           | a percentage rollout matched; the variant is its id                                         |
+| `DISABLED`        | the feature has no value, so you were given your default                                    |
+| `ERROR`           | `FLAG_NOT_FOUND`, `TYPE_MISMATCH`, `PARSE_ERROR`, `INVALID_CONTEXT` or `PROVIDER_NOT_READY` |
+
+The metadata has the `featureVersion`, the `featureType`, and the feature's own properties.
+
+## Overriding values
+
+An interceptor can replace the value of a feature that exists, for example during development:
 
 ```php
-use FeatureHub\Sdk\Interceptors\EnvironmentInterceptor;
+use FeatureHub\Sdk\Interceptor\EnvironmentInterceptor;
 
-// Enable overrides by setting environment variables:
-// FEATUREHUB_OVERRIDE_FEATURES=true
-// FEATUREHUB_MY_FEATURE=some_value
-
-$repo = $config->repository();
-$repo->registerInterceptor(new EnvironmentInterceptor());
+$provider->addInterceptor(new EnvironmentInterceptor());
 ```
 
-## Client vs Server evaluation
+With `FEATUREHUB_OVERRIDE_FEATURES=true`, `FEATUREHUB_<feature key>` then overrides that feature. Implement
+`ValueInterceptor` for your own. Add `allowLockOverride: false` to leave locked features alone.
 
-The SDK automatically detects the evaluation mode based on the API key format:
+## Other stores
 
-- **Client Evaluated** keys contain `*` - strategies are evaluated locally in the SDK
-- **Server Evaluated** keys have no `*` - strategies are evaluated on the FeatureHub server
+Implement `FeatureHub\Sdk\Store\FeatureStore` to read features from somewhere else. You can give the provider several
+stores: each one's features replace those of the stores before it, except where an earlier one has a newer version of a
+feature.
 
-```php
-// Client eval - context sent with each feature lookup
-$config = new FeatureHubConfig($edgeUrl, [$clientEvalKey]);
-$ctx = $config->newContext()->userKey('user@email')->build();
-$flag = $ctx->feature('MY_FLAG')->getFlag(); // evaluated client-side
+## Example
 
-// Server eval - context sent to server, features pre-evaluated
-$config = new FeatureHubConfig($edgeUrl, [$serverEvalKey]);
-$ctx = $config->newContext()->userKey('user@email')->build();
-$flag = $ctx->feature('MY_FLAG')->getFlag(); // already evaluated server-side
-```
+[examples/todo-server](examples/todo-server) is a small application with everything it needs to run.
 
-## Running tests
+## Development
 
 ```bash
 composer install
-./vendor/bin/phpunit
+composer test                       # add REDIS_HOST=localhost to run the Redis tests too
+composer analyse
 ```

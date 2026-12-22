@@ -4,101 +4,113 @@ declare(strict_types=1);
 
 namespace FeatureHub\Sdk\Strategy;
 
-use FeatureHub\Sdk\ClientContext;
-use FeatureHub\Sdk\Enum\RolloutStrategyAttributeConditional;
-use FeatureHub\Sdk\Enum\RolloutStrategyFieldType;
+use FeatureHub\Sdk\FeatureContext;
+use FeatureHub\Sdk\Strategy\Matchers\BooleanMatcher;
+use FeatureHub\Sdk\Strategy\Matchers\DateMatcher;
+use FeatureHub\Sdk\Strategy\Matchers\IpAddressMatcher;
+use FeatureHub\Sdk\Strategy\Matchers\NumberMatcher;
+use FeatureHub\Sdk\Strategy\Matchers\SemanticVersionMatcher;
+use FeatureHub\Sdk\Strategy\Matchers\StringMatcher;
 
-class ApplyFeature
+/**
+ * Finds the rollout strategy that applies to a context (rollout-strategies.yaml 2.0.0 in featurehub-sdk-docs).
+ *
+ * @internal
+ */
+final class ApplyFeature
 {
-    private PercentageCalculator $percentageCalculator;
-    private MatcherRepository $matcherRepository;
+    /** percentages are out of this, so 250000 is 25% */
+    private const MAX_PERCENTAGE = 1_000_000;
 
-    public function __construct(
-        ?PercentageCalculator $percentageCalculator = null,
-        ?MatcherRepository $matcherRepository = null
-    ) {
-        $this->percentageCalculator = $percentageCalculator ?? new Murmur3PercentageCalculator();
-        $this->matcherRepository = $matcherRepository ?? new MatcherRegistry();
+    /**
+     * @param list<array<string, mixed>> $strategies
+     */
+    public static function apply(array $strategies, string $featureId, FeatureContext $context): ?Applied
+    {
+        $percentage = null;
+        $percentageKey = null;
+        $used = []; // how much of the percentage earlier strategies have taken, for each percentage key
+        $defaultKey = $context->defaultPercentageKey();
+
+        foreach ($strategies as $strategy) {
+            $share = is_numeric($strategy['percentage'] ?? null) ? (int) $strategy['percentage'] : 0;
+            $attributes = self::list($strategy['attributes'] ?? null);
+            $keyedBy = self::list($strategy['percentageAttributes'] ?? null);
+
+            if ($share !== 0) {
+                if (!JsValue::isTruthy($defaultKey) && $keyedBy === []) {
+                    continue;
+                }
+                $key = $keyedBy === [] ? (string) $defaultKey : self::percentageKey($context, $keyedBy);
+                $used[$key] ??= 0;
+                if ($percentage === null || $key !== $percentageKey) {
+                    $percentageKey = $key;
+                    $percentage = self::percentageOf($key, $featureId);
+                }
+                // a percentage of the users who match some attributes stands alone, others stack up
+                $from = $attributes === [] ? $used[$key] : 0;
+                if ($percentage <= $from + $share && self::attributesMatch($context, $attributes)) {
+                    return self::applied($strategy, true);
+                }
+                if ($attributes === []) {
+                    $used[$key] += $share;
+                }
+            } elseif ($attributes !== [] && self::attributesMatch($context, $attributes)) {
+                return self::applied($strategy, false);
+            }
+        }
+
+        return null;
+    }
+
+    public static function percentageOf(string $key, string $featureId): int
+    {
+        return (int) floor(hexdec(hash('murmur3a', $key . $featureId)) / 2 ** 32 * self::MAX_PERCENTAGE);
+    }
+
+    public static function matcher(mixed $type): ?StrategyMatcher
+    {
+        return match ($type) {
+            'STRING' => new StringMatcher(),
+            'NUMBER' => new NumberMatcher(),
+            'BOOLEAN' => new BooleanMatcher(),
+            'SEMANTIC_VERSION' => new SemanticVersionMatcher(),
+            'IP_ADDRESS' => new IpAddressMatcher(),
+            'DATE' => new DateMatcher(false),
+            'DATETIME' => new DateMatcher(true),
+            default => null,
+        };
     }
 
     /**
-     * @param RolloutStrategy[]|null $strategies
+     * @param array<string, mixed> $strategy
      */
-    public function apply(?array $strategies, string $key, string $featureValueId, ?ClientContext $context): Applied
+    private static function applied(array $strategy, bool $split): Applied
     {
-        if ($context === null || $strategies === null || count($strategies) === 0) {
-            return new Applied(false, null);
-        }
+        $id = $strategy['id'] ?? null;
 
-        $percentage = null;
-        $percentageKey = null;
-        $basePercentage = [];
-        $defaultPercentageKey = $context->getDefaultPercentageKey();
-
-        foreach ($strategies as $rsi) {
-            if ($rsi->getPercentage() !== 0 && ($defaultPercentageKey !== null || $rsi->hasPercentageAttributes())) {
-                $newPercentageKey = self::determinePercentageKey($context, $rsi);
-
-                if (!isset($basePercentage[$newPercentageKey])) {
-                    $basePercentage[$newPercentageKey] = 0.0;
-                }
-
-                $basePercentageVal = $basePercentage[$newPercentageKey];
-
-                if ($percentage === null || $newPercentageKey !== $percentageKey) {
-                    $percentageKey = $newPercentageKey;
-                    $percentage = $this->percentageCalculator->determineClientPercentage(
-                        $percentageKey,
-                        $featureValueId
-                    );
-
-                    $useBasePercentage = $rsi->hasAttributes() ? 0 : $basePercentageVal;
-
-                    if ($percentage <= ($useBasePercentage + $rsi->getPercentage())) {
-                        if (!$rsi->hasAttributes() || ($rsi->hasAttributes() && $this->matchAttribute($context, $rsi))) {
-                            return new Applied(true, $rsi->getValue());
-                        }
-                    }
-
-                    if (!$rsi->hasAttributes()) {
-                        $basePercentage[$percentageKey] = $basePercentage[$percentageKey] + $rsi->getPercentage();
-                    }
-                }
-            }
-
-            if ($rsi->getPercentage() === 0 && $rsi->hasAttributes() && $this->matchAttribute($context, $rsi)) {
-                return new Applied(true, $rsi->getValue());
-            }
-        }
-
-        return new Applied(false, null);
+        return new Applied(is_string($id) ? $id : null, $strategy['value'] ?? null, $split);
     }
 
-    public function matchAttribute(ClientContext $context, RolloutStrategy $rs): bool
+    /**
+     * @param list<mixed> $names
+     */
+    private static function percentageKey(FeatureContext $context, array $names): string
     {
-        foreach ($rs->getAttributes() as $attr) {
-            $suppliedValue = $context->getAttr($attr->getFieldName());
+        return implode('$', array_map(function (mixed $name) use ($context) {
+            $value = is_string($name) ? $context->get($name) : null;
 
-            if ($suppliedValue === null && strtolower($attr->getFieldName()) === 'now') {
-                if ($attr->getFieldType() === RolloutStrategyFieldType::Date) {
-                    $suppliedValue = gmdate('Y-m-d');
-                } elseif ($attr->getFieldType() === RolloutStrategyFieldType::Datetime) {
-                    $suppliedValue = gmdate('Y-m-d\TH:i:s\Z');
-                }
-            }
+            return $value !== null && JsValue::isTruthy($value) ? JsValue::join($value) : '<none>';
+        }, $names));
+    }
 
-            if ($attr->getValues() === null && $suppliedValue === null) {
-                if ($attr->getConditional() !== RolloutStrategyAttributeConditional::Equals) {
-                    return false;
-                }
-                continue;
-            }
-
-            if ($attr->getValues() === null || $suppliedValue === null) {
-                return false;
-            }
-
-            if (!$this->matcherRepository->findMatcher($attr)->match($suppliedValue, $attr)) {
+    /**
+     * @param list<mixed> $attributes
+     */
+    private static function attributesMatch(FeatureContext $context, array $attributes): bool
+    {
+        foreach ($attributes as $attribute) {
+            if (!is_array($attribute) || !self::attributeMatches($context, $attribute)) {
                 return false;
             }
         }
@@ -106,15 +118,52 @@ class ApplyFeature
         return true;
     }
 
-    public static function determinePercentageKey(ClientContext $context, RolloutStrategy $rs): string
+    /**
+     * @param array<mixed> $attribute
+     */
+    private static function attributeMatches(FeatureContext $context, array $attribute): bool
     {
-        if (!$rs->hasPercentageAttributes()) {
-            return $context->getDefaultPercentageKey();
+        $name = $attribute['fieldName'] ?? null;
+        $type = $attribute['type'] ?? null;
+        $conditional = is_string($attribute['conditional'] ?? null)
+            ? Conditional::tryFrom($attribute['conditional'])
+            : null;
+        $matcher = self::matcher($type);
+        if (!is_string($name) || $conditional === null || $matcher === null) {
+            return false;
         }
 
-        return implode('$', array_map(
-            fn(string $x) => (string) ($context->getAttr($x, '<none>') ?? '<none>'),
-            $rs->getPercentageAttributes()
-        ));
+        $supplied = $context->get($name);
+        if ($supplied === null || ($supplied === [] && strtolower($name) === 'now')) {
+            $supplied = match ($type) {
+                'DATE' => gmdate('Y-m-d'),
+                'DATETIME' => gmdate('Y-m-d\TH:i:s\Z'),
+                default => null,
+            };
+        }
+
+        $values = array_values(array_filter(self::list($attribute['values'] ?? null), is_scalar(...)));
+        $matched = false;
+        foreach (is_array($supplied) ? $supplied : [$supplied] as $element) {
+            $element = $element === null ? null : $matcher->convert($element);
+            if ($element === null) {
+                continue; // not of the attribute's type: as if it had not been supplied
+            }
+            $matched = $matcher->match($element, $conditional, $values);
+            // an exclusion needs every element to match, the others any one
+            if ($matched !== $conditional->isExclusion()) {
+                return $matched;
+            }
+        }
+
+        return $matched;
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private static function list(mixed $value): array
+    {
+        return is_array($value) ? array_values($value) : [];
     }
 }
