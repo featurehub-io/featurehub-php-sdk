@@ -183,6 +183,59 @@ final class StrategyTest extends TestCase
         $this->assertSame($expected, self::strategyMatches('STRING', 'REGEX', [$pattern], $supplied));
     }
 
+    /**
+     * rollout-strategies.yaml matchers.mixed_regex_vectors
+     *
+     * @return list<array{list<string>, string, bool}>
+     */
+    public static function mixedRegexes(): array
+    {
+        return [
+            [['a++', '^orm$'], 'orm', true],
+            [['(', '^orm$'], 'orm', true],
+            [['[z-a]', '^orm$'], 'ling', false],
+        ];
+    }
+
+    /** @param list<string> $values */
+    #[DataProvider('mixedRegexes')]
+    public function testAnInvalidRegexAmongTheValues(array $values, string $supplied, bool $expected): void
+    {
+        $this->assertSame($expected, self::strategyMatches('STRING', 'REGEX', $values, $supplied));
+        $this->assertSame($expected, self::strategyMatches('STRING', 'REGEX', array_reverse($values), $supplied));
+    }
+
+    /**
+     * rollout-strategies.yaml matchers.mixed_ip_vectors
+     *
+     * @return list<array{string, list<string>, string, bool}>
+     */
+    public static function mixedIps(): array
+    {
+        return [
+            ['EQUALS', ['2001:db8::/32', '10.0.0.0/8'], '10.1.1.1', true],
+            ['INCLUDES', ['10.0.0.0/33', '10.0.0.0/8'], '10.1.1.1', true],
+            ['EQUALS', ['2001:db8::/32', '10.0.0.0/8'], '8.8.8.8', false],
+            ['NOT_EQUALS', ['2001:db8::/32', '10.0.0.0/8'], '8.8.8.8', false],
+            ['EXCLUDES', ['10.0.0.0/33', '10.0.0.0/8'], '8.8.8.8', false],
+        ];
+    }
+
+    /** @param list<string> $values */
+    #[DataProvider('mixedIps')]
+    public function testAnInvalidIpAmongTheValues(
+        string $conditional,
+        array $values,
+        string $supplied,
+        bool $expected,
+    ): void {
+        $this->assertSame($expected, self::strategyMatches('IP_ADDRESS', $conditional, $values, $supplied));
+        $this->assertSame(
+            $expected,
+            self::strategyMatches('IP_ADDRESS', $conditional, array_reverse($values), $supplied),
+        );
+    }
+
     public function testNumbersAsStrings(): void
     {
         $expected = [
