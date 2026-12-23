@@ -10,6 +10,7 @@ use Fiber;
 use FeatureHub\Sdk\FeatureState;
 use FeatureHub\Sdk\Interceptor\InterceptedValue;
 use FeatureHub\Sdk\Interceptor\ValueInterceptor;
+use FeatureHub\Sdk\Strategy\ApplyFeature;
 use InvalidArgumentException;
 use OpenFeature\implementation\flags\Attributes;
 use OpenFeature\implementation\flags\EvaluationContext;
@@ -453,6 +454,54 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('mango', $client->getStringValue('ling', ''));
         $store->write([['id' => 'new', 'version' => 1] + self::feature('ling', 'STRING', 'durian')], 'sha-2');
         $this->assertSame('durian', $client->getStringValue('ling', ''));
+    }
+
+    /** featurehub-protocol.yaml renamed-feature */
+    public function testARenamedFeatureIsOnlyUnderItsNewKey(): void
+    {
+        $store = new ArrayStore([['id' => '1'] + self::feature('ling', 'STRING', 'mango')]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+        $this->assertSame('none', $client->getStringValue('orm', 'none'));
+
+        $store->write([['id' => '1', 'version' => 2] + self::feature('orm', 'STRING', 'mango')], 'sha-2');
+        $this->assertSame('none', $client->getStringValue('ling', 'none'));
+        $this->assertSame('mango', $client->getStringValue('orm', 'none'));
+    }
+
+    /** featurehub-protocol.yaml strategies-only-change */
+    public function testStrategiesCanChangeAtTheSameVersion(): void
+    {
+        $everyone = fn (string $value) => self::feature('ling', 'STRING', 'plain', strategies: [
+            ['id' => 'orm', 'percentage' => 1000000, 'value' => $value],
+        ]);
+        $store = new ArrayStore([$everyone('mango')]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', '', self::context('kwong')));
+        $store->write([$everyone('durian')], 'sha-2');
+        $this->assertSame('durian', $client->getStringValue('ling', '', self::context('kwong')));
+    }
+
+    /** featurehub-protocol.yaml id-only-change; the percentages are rollout-strategies.yaml percentage_of's vectors */
+    public function testAPercentageRolloutFollowsTheFeaturesId(): void
+    {
+        $half = fn (string $id) => ['id' => $id] + self::feature('ling', 'BOOLEAN', false, strategies: [
+            ['id' => 'orm', 'percentage' => 100000, 'value' => true],
+        ]);
+        $store = new ArrayStore([$half('fv1')]); // 1.5% for user0
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertTrue($client->getBooleanValue('ling', false, self::context('user0')));
+        $other = self::idOnTheOtherSide('user0', 100000);
+        $store->write([$half($other)], 'sha-2');
+        $this->assertFalse($client->getBooleanValue('ling', true, self::context('user0')));
+    }
+
+    private static function idOnTheOtherSide(string $user, int $percentage): string
+    {
+        for ($i = 2; ApplyFeature::percentageOf($user, "fv$i") <= $percentage; $i++) {
+        }
+
+        return "fv$i";
     }
 
     public function testInvalidFeaturesAreSkipped(): void
