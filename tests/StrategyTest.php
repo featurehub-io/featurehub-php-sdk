@@ -133,6 +133,17 @@ final class StrategyTest extends TestCase
             ['é\b', 'é', false],
             ['^[a&&b]$', '&', true],
             ['^a{,2}$', 'a{,2}', true],
+            // \p, \P and \k are only letters
+            ['^\p{L}$', 'p{L}', true],
+            ['^\p{L}$', 'o', false],
+            ['^\pL$', 'pL', true],
+            ['^\p{2}$', 'pp', true],
+            ['^[\p{L}]$', 'L', true],
+            ['^[\p{L}]$', 'o', false],
+            ['^\P{L}$', 'P{L}', true],
+            ['^\P{L}$', '1', false],
+            ['^\k$', 'k', true],
+            ['^\k<a>$', 'k<a>', true],
             // what only PCRE has, or allows
             ['(?>ling)', 'ling', false],
             ['ling(?#orm)', 'ling', false],
@@ -181,6 +192,32 @@ final class StrategyTest extends TestCase
     public function testRegexesAreJavaScripts(string $pattern, string $supplied, bool $expected): void
     {
         $this->assertSame($expected, self::strategyMatches('STRING', 'REGEX', [$pattern], $supplied));
+    }
+
+    /**
+     * rollout-strategies.yaml matchers.unicode_vectors
+     *
+     * @return list<array{string, string, string, bool}>
+     */
+    public static function unicodeStrings(): array
+    {
+        return [
+            ['EQUALS', "\u{e9}", "e\u{301}", false],
+            ['NOT_EQUALS', "\u{e9}", "e\u{301}", true],
+            ['ENDS_WITH', "\u{e9}", "cafe\u{301}", false],
+            ['STARTS_WITH', 'e', "e\u{301}", true],
+            ['INCLUDES', "\u{301}", "e\u{301}", true],
+        ];
+    }
+
+    #[DataProvider('unicodeStrings')]
+    public function testEquivalentUnicodeIsNotEqual(
+        string $conditional,
+        string $value,
+        string $supplied,
+        bool $expected,
+    ): void {
+        $this->assertSame($expected, self::strategyMatches('STRING', $conditional, [$value], $supplied));
     }
 
     /**
