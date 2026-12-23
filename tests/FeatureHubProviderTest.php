@@ -217,6 +217,26 @@ final class FeatureHubProviderTest extends TestCase
         }
     }
 
+    /** rollout-strategies.yaml algorithm.attributes_match: an empty list is not absent, except for one called now */
+    public function testOnlyAnAbsentDateIsTheCurrentOne(): void
+    {
+        foreach (['DATE' => '2000-01-01', 'DATETIME' => '2000-01-01T00:00:00Z'] as $type => $past) {
+            foreach (['GREATER', 'NOT_EQUALS'] as $conditional) {
+                $matches = function (string $name, array $attributes) use ($type, $past, $conditional): bool {
+                    $attribute = compact('type', 'conditional') + ['fieldName' => $name, 'values' => [$past]];
+                    $strategy = ['id' => 'orm', 'value' => true, 'attributes' => [$attribute]];
+
+                    return self::clientFor(self::feature('fruit', 'BOOLEAN', false, strategies: [$strategy]))
+                        ->getBooleanValue('fruit', false, self::context('ling', $attributes));
+                };
+                $this->assertTrue($matches('joined', []), "$type $conditional absent");
+                $this->assertFalse($matches('joined', ['joined' => []]), "$type $conditional empty");
+                $this->assertFalse($matches('joined', ['joined' => [null]]), "$type $conditional only null");
+                $this->assertTrue($matches('now', ['now' => []]), "$type $conditional empty now");
+            }
+        }
+    }
+
     /** @return array<string, array{array<string, mixed>}> */
     public static function invalidContexts(): array
     {
