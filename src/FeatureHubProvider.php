@@ -22,6 +22,7 @@ use OpenFeature\interfaces\provider\Reason;
 use OpenFeature\interfaces\provider\ResolutionDetails;
 use Psr\Log\LoggerInterface;
 use Throwable;
+use UnexpectedValueException;
 
 /**
  * Resolves OpenFeature flags from FeatureHub features kept in a store, such as Redis, evaluating their rollout
@@ -374,6 +375,8 @@ final class FeatureHubProvider extends AbstractProvider
 
     /**
      * @return array<array-key, FeatureState>
+     *
+     * @throws UnexpectedValueException if there are some, but none is valid
      */
     private function byKey(StoredFeatures $stored): array
     {
@@ -385,6 +388,11 @@ final class FeatureHubProvider extends AbstractProvider
                 continue;
             }
             $features[$feature->key] = $feature;
+        }
+
+        if ($features === [] && $stored->features !== []) {
+            // not an empty environment, so it must not remove the features held
+            throw new UnexpectedValueException('none of the features stored are valid');
         }
 
         return $features;
