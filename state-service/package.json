@@ -1,0 +1,18 @@
+{
+  "name": "featurehub-state-service",
+  "version": "1.0.0",
+  "description": "Keeps FeatureHub features in Redis up to date",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "featurehub-javascript-node-sdk": "^2.1.0",
+    "featurehub-store-redis": "^1.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

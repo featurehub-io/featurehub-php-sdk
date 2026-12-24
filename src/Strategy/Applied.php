@@ -4,21 +4,18 @@ declare(strict_types=1);
 
 namespace FeatureHub\Sdk\Strategy;
 
-class Applied
+/**
+ * The strategy that matched a context.
+ *
+ * @internal
+ */
+final class Applied
 {
     public function __construct(
-        private readonly bool $matched,
-        private readonly mixed $value
+        public readonly ?string $strategyId,
+        public readonly mixed $value,
+        /** whether it was a percentage rollout */
+        public readonly bool $split,
     ) {
-    }
-
-    public function isMatched(): bool
-    {
-        return $this->matched;
-    }
-
-    public function getValue(): mixed
-    {
-        return $this->value;
     }
 }

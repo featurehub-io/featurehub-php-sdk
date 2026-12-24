@@ -4,67 +4,46 @@ declare(strict_types=1);
 
 namespace FeatureHub\Sdk\Strategy\Matchers;
 
-use FeatureHub\Sdk\Enum\RolloutStrategyAttributeConditional;
-use FeatureHub\Sdk\Strategy\RolloutStrategyAttribute;
+use FeatureHub\Sdk\Strategy\Conditional;
 use FeatureHub\Sdk\Strategy\StrategyMatcher;
 
-class NumberMatcher implements StrategyMatcher
+/**
+ * Numbers, and strings that are exactly a decimal number (not " 3", "1e3" or "12abc"), compared as doubles.
+ *
+ * @internal
+ */
+final class NumberMatcher implements StrategyMatcher
 {
-    public function match(string $suppliedValue, RolloutStrategyAttribute $attr): bool
+    public function convert(string|int|float|bool $supplied): ?float
     {
-        if (!is_numeric($suppliedValue)) {
-            return false;
+        if (is_bool($supplied)) {
+            return null;
         }
-
-        $parsedVal = (float) $suppliedValue;
-
-        // these we treat as strings
-        if (in_array($attr->getConditional(), [
-            RolloutStrategyAttributeConditional::EndsWith,
-            RolloutStrategyAttributeConditional::StartsWith,
-            RolloutStrategyAttributeConditional::Regex,
-        ])) {
-            $strVals = $attr->getStrValues();
-            return match ($attr->getConditional()) {
-                RolloutStrategyAttributeConditional::EndsWith
-                    => $this->anyMatch($strVals, fn(string $x) => str_ends_with($suppliedValue, $x)),
-                RolloutStrategyAttributeConditional::StartsWith
-                    => $this->anyMatch($strVals, fn(string $x) => str_starts_with($suppliedValue, $x)),
-                RolloutStrategyAttributeConditional::Regex
-                    => $this->anyMatch($strVals, fn(string $x) => (bool) preg_match('/' . $x . '/', $suppliedValue)),
-                default => false,
-            };
+        if (is_string($supplied) && preg_match('/^[+-]?[0-9]+(\.[0-9]+)?$/D', $supplied) !== 1) {
+            return null;
         }
+        $number = (float) $supplied;
 
-        // the rest we treat as floats
-        $vals = $attr->getFloatValues();
-
-        return match ($attr->getConditional()) {
-            RolloutStrategyAttributeConditional::Equals,
-            RolloutStrategyAttributeConditional::Includes
-                => $this->anyMatch($vals, fn(float $x) => $parsedVal == $x),
-            RolloutStrategyAttributeConditional::NotEquals,
-            RolloutStrategyAttributeConditional::Excludes
-                => !$this->anyMatch($vals, fn(float $x) => $parsedVal == $x),
-            RolloutStrategyAttributeConditional::Greater
-                => $this->anyMatch($vals, fn(float $x) => $parsedVal > $x),
-            RolloutStrategyAttributeConditional::GreaterEquals
-                => $this->anyMatch($vals, fn(float $x) => $parsedVal >= $x),
-            RolloutStrategyAttributeConditional::Less
-                => $this->anyMatch($vals, fn(float $x) => $parsedVal < $x),
-            RolloutStrategyAttributeConditional::LessEquals
-                => $this->anyMatch($vals, fn(float $x) => $parsedVal <= $x),
-            default => false,
-        };
+        return is_finite($number) ? $number : null;
     }
 
-    private function anyMatch(array $vals, callable $predicate): bool
+    public function match(mixed $supplied, Conditional $conditional, array $values): bool
     {
-        foreach ($vals as $v) {
-            if ($predicate($v)) {
-                return true;
+        $any = false;
+        foreach ($values as $value) {
+            $value = $this->convert($value);
+            if ($value === null) {
+                continue;
             }
+            $comparison = $supplied <=> $value;
+            if ($comparison === 0 && $conditional === Conditional::NotEquals) {
+                return false;
+            }
+            $any = $any
+                || ($comparison === 0 && $conditional === Conditional::Equals)
+                || $conditional->ordered($comparison);
         }
-        return false;
+
+        return $any || $conditional === Conditional::NotEquals;
     }
 }
