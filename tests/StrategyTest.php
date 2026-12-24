@@ -144,6 +144,18 @@ final class StrategyTest extends TestCase
             ['^\P{L}$', '1', false],
             ['^\k$', 'k', true],
             ['^\k<a>$', 'k<a>', true],
+            // with a named group, \k is a back reference
+            ['^(?<a>x)\k<a>$', 'xx', true],
+            // \x and \u without all their hex digits are only letters
+            ['^\x$', 'x', true],
+            ['^\x4$', 'x4', true],
+            ['^\x41$', 'A', true],
+            ['^\u$', 'u', true],
+            ['^\u12$', 'u12', true],
+            ['^\u{2}$', 'uu', true],
+            ['^[\u{2}]$', '2', true],
+            ['^\\\\u{2}$', '\\uu', true], // after an escaped backslash
+            ['^\u0041$', 'A', true],
             // what only PCRE has, or allows
             ['(?>ling)', 'ling', false],
             ['ling(?#orm)', 'ling', false],

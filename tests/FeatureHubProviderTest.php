@@ -469,6 +469,43 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('mango', $client->getStringValue('orm', 'none'));
     }
 
+    /** featurehub-protocol.yaml renamed_feature.version: FeatureHub can rename without giving a new version */
+    public function testFeaturesCanBeRenamedAtTheSameVersion(): void
+    {
+        $named = fn (string $first, string $second) => [
+            ['id' => '1'] + self::feature($first, 'STRING', 'mango'),
+            ['id' => '2'] + self::feature($second, 'STRING', 'durian'),
+        ];
+        $store = new ArrayStore($named('ling', 'orm'));
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+
+        // swapped_keys
+        $store->write($named('orm', 'ling'), 'sha-2');
+        $this->assertSame('durian', $client->getStringValue('ling', 'none'));
+        $this->assertSame('mango', $client->getStringValue('orm', 'none'));
+
+        // one takes a key the other gives up, in either order
+        $store->write($named('ling', 'kwong'), 'sha-3');
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+        $this->assertSame('durian', $client->getStringValue('kwong', 'none'));
+        $this->assertSame('none', $client->getStringValue('orm', 'none'));
+        $store->write(array_reverse($named('tofu', 'ling')), 'sha-4');
+        $this->assertSame('durian', $client->getStringValue('ling', 'none'));
+        $this->assertSame('mango', $client->getStringValue('tofu', 'none'));
+        $this->assertSame('none', $client->getStringValue('kwong', 'none'));
+    }
+
+    public function testATypeCanChangeAtTheSameVersion(): void
+    {
+        $store = new ArrayStore([['id' => '1'] + self::feature('ling', 'STRING', 'mango')]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+        $store->write([['id' => '1'] + self::feature('ling', 'BOOLEAN', true)], 'sha-2');
+        $this->assertTrue($client->getBooleanValue('ling', false));
+        $this->assertSame('none', $client->getStringValue('ling', 'none'));
+    }
+
     /** featurehub-protocol.yaml strategies-only-change */
     public function testStrategiesCanChangeAtTheSameVersion(): void
     {
