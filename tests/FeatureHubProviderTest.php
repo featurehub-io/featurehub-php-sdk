@@ -414,6 +414,54 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('durian', $client->getStringValue('ling', ''));
     }
 
+    /** @return array<string, array{list<mixed>}> */
+    public static function setsWithNothingValid(): array
+    {
+        return [
+            'an empty object' => [[[]]],
+            'null' => [[null]],
+            'several' => [['tofu', ['key' => 'ling', 'type' => 'STRING', 'value' => 'no id or version']]],
+        ];
+    }
+
+    /**
+     * feature-store.yaml store-nothing-valid
+     *
+     * @param list<mixed> $unreadable
+     */
+    #[DataProvider('setsWithNothingValid')]
+    public function testASetWithNothingValidIsNotAnEmptyOne(array $unreadable): void
+    {
+        $store = new ArrayStore($unreadable);
+        $provider = new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0);
+        $client = self::client($provider);
+        $this->assertFalse($provider->isReady());
+
+        // repaired, with the same sha
+        $store->write([self::feature('ling', 'STRING', 'mango')], 'sha-1');
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+
+        $store->write($unreadable, 'sha-2');
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+        $store->write([self::feature('ling', 'STRING', 'durian')], 'sha-2');
+        $this->assertSame('durian', $client->getStringValue('ling', 'none'));
+
+        $store->write([], 'sha-3');
+        $this->assertSame('none', $client->getStringValue('ling', 'none'));
+        $this->assertTrue($provider->isReady());
+    }
+
+    public function testAnEarlierStoreIsUsedWhileTheLastHasNothingValid(): void
+    {
+        $first = new ArrayStore([self::feature('ling', 'STRING', 'mango')]);
+        $last = new ArrayStore([[]]);
+        $client = self::client(new FeatureHubProvider(self::API_KEY, [$first, $last], refreshInterval: 0));
+        $this->assertSame('mango', $client->getStringValue('ling', 'none'));
+
+        $last->write([self::feature('ling', 'STRING', 'durian')], 'sha-1');
+        $this->assertSame('durian', $client->getStringValue('ling', 'none'));
+    }
+
     public function testTheLastStoreWithFeaturesWins(): void
     {
         $newer = ['version' => 5] + self::feature('ling', 'STRING', 'first');
