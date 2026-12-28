@@ -12,7 +12,7 @@ namespace FeatureHub\Sdk\Strategy;
 final class SemVer
 {
     /** the longest part that cannot be more than JavaScript's largest integer, which node-semver limits them to */
-    private const MAX_INTEGER = 9007199254740991;
+    public const MAX_INTEGER = 9007199254740991;
 
     /**
      * @param list<string> $prerelease

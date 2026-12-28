@@ -116,7 +116,8 @@ Do not set a serializer, compression or key prefix on the Redis client. Redis Cl
   seconds, when a flag is evaluated. Change that with `refreshInterval: 30` (in seconds). A failed store is retried
   after the same interval.
 - If a store fails, or is emptied, the features already read are kept, and the failure is logged to the
-  `Psr\Log\LoggerInterface` given as `logger:`. With no features at all, evaluations return your default value with the
+  `Psr\Log\LoggerInterface` given as `logger:`. For Redis that is only the kind of error, such as `WRONGPASS`, as its
+  own messages can repeat the password. With no features at all, evaluations return your default value with the
   error `PROVIDER_NOT_READY`.
 
 `$provider->isReady()` tells you whether there are any features, for a health check.
@@ -129,9 +130,12 @@ The targeting key of the evaluation context is FeatureHub's user key. The attrib
 attribute can be matched by a custom strategy. Attributes are strings, numbers, booleans, `DateTime`s or lists of
 those.
 
-Regular expressions in strategies are JavaScript's, as in every FeatureHub SDK. The exception is a lookbehind that can
-match text of different lengths: PHP never matches one of unlimited length, such as `(?<=a+)`, and older versions of PHP
-refuse others too, such as `(?<=a{1,2})`.
+Regular expressions in strategies are JavaScript's, as in every FeatureHub SDK, with two exceptions:
+
+- A lookbehind that can match text of different lengths: PHP never matches one of unlimited length, such as `(?<=a+)`,
+  and older versions of PHP refuse others too, such as `(?<=a{1,2})`.
+- An emoji, or any other character above U+FFFF, is one character here and two in JavaScript: `^.$` matches one here,
+  and `^..$` does in JavaScript. A pattern that names the two halves, such as `[\ud800-\udfff]`, never matches here.
 
 | FeatureHub type | OpenFeature methods                     |
 |-----------------|-----------------------------------------|

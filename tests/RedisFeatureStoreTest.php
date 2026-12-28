@@ -12,9 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 use Predis\Client;
-use Predis\Response\ServerException;
 use Redis;
-use RedisException;
 use RuntimeException;
 use UnexpectedValueException;
 
@@ -182,7 +180,7 @@ final class RedisFeatureStoreTest extends TestCase
                 try {
                     $store->$method($target);
                     $this->fail("$method did not fail");
-                } catch (RedisException | ServerException $e) {
+                } catch (RuntimeException $e) {
                     $this->assertStringContainsString('NOPERM', $e->getMessage());
                 }
             }

@@ -15,7 +15,7 @@ final class SemVerRange
     /** a version, any of whose parts may be missing or an x */
     private const PARTIAL =
         '([v=]*)(0|[1-9]\d*|x|X|\*)(?:\.(0|[1-9]\d*|x|X|\*)(?:\.(0|[1-9]\d*|x|X|\*)(-' . self::IDENTIFIER
-        . '(?:\.' . self::IDENTIFIER . ')*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)?)?';
+        . '(?:\.' . self::IDENTIFIER . ')*)?)?)?';
 
     private const IDENTIFIER = '(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9A-Za-z-]*)';
 
@@ -85,6 +85,8 @@ final class SemVerRange
      */
     private static function comparators(string $text): ?array
     {
+        // build metadata is ignored, after a partial version too
+        $text = (string) preg_replace('/\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*/', '', $text);
         $isHyphenRange = preg_match('/^([^\s<>~^]+)\s+-\s+([^\s<>~^]+)$/D', $text, $m) === 1;
         if ($isHyphenRange) {
             $texts = ['>=' . $m[1], '<=' . $m[2]];
@@ -133,6 +135,9 @@ final class SemVerRange
             if ($part === null || !ctype_digit($part)) {
                 $afterX = true; // and whatever follows is any number too
             } elseif (!$afterX) {
+                if ((int) $part > SemVer::MAX_INTEGER) {
+                    return null;
+                }
                 $parts[] = (int) $part;
             } elseif ($isPlain && !$inHyphenRange) {
                 return null; // 1.x.2
