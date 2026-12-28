@@ -6,8 +6,10 @@ namespace FeatureHub\Sdk\Store;
 
 use Closure;
 use Predis\ClientInterface;
+use Predis\PredisException;
 use Redis;
 use RedisException;
+use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
@@ -22,6 +24,10 @@ use UnexpectedValueException;
  */
 final class RedisFeatureStore implements FeatureStore
 {
+    /** what Redis starts an error with */
+    private const ERROR_CODES = 'ERR|WRONGPASS|NOAUTH|NOPERM|WRONGTYPE|LOADING|BUSY|MASTERDOWN|MISCONF|OOM|READONLY'
+        . '|EXECABORT|CLUSTERDOWN|MOVED|ASK|CROSSSLOT|TRYAGAIN|DENIED|NOPROTO';
+
     private Redis|ClientInterface|null $connected = null;
 
     /**
@@ -70,8 +76,8 @@ final class RedisFeatureStore implements FeatureStore
     /** @param Closure(Redis|ClientInterface): mixed $command */
     private function read(Closure $command): mixed
     {
-        $client = $this->connected ??= $this->client instanceof Closure ? ($this->client)() : $this->client;
         try {
+            $client = $this->connected ??= $this->client instanceof Closure ? ($this->client)() : $this->client;
             if (!$client instanceof Redis) {
                 return $command($client);
             }
@@ -83,8 +89,30 @@ final class RedisFeatureStore implements FeatureStore
             return $error === null ? $value : throw new RedisException($error);
         } catch (Throwable $e) {
             $this->connected = null;
-            throw $e;
+            throw new RuntimeException('Redis could not be read: ' . self::kindOf($e));
         }
+    }
+
+    /**
+     * What went wrong, without the error's own words: they can repeat the password or the address, and the provider
+     * logs this.
+     */
+    private static function kindOf(Throwable $e): string
+    {
+        $kind = $e::class;
+        if ($e instanceof RedisException || $e instanceof PredisException) {
+            $message = $e->getMessage();
+            foreach (['Connection refused', 'timed out', 'went away', 'getaddrinfo'] as $known) {
+                if (str_contains($message, $known)) {
+                    return "$kind: $known";
+                }
+            }
+            if (preg_match('/^(?:' . self::ERROR_CODES . ')(?= )/', $message, $code) === 1) {
+                return "$kind: $code[0]";
+            }
+        }
+
+        return $kind . ' at ' . $e->getFile() . ':' . $e->getLine();
     }
 
     /** phpredis gives false for a missing key, and Predis null */

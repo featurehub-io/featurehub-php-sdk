@@ -596,12 +596,14 @@ final class FeatureHubProviderTest extends TestCase
             ['key' => 'no-id', 'version' => 1, 'type' => 'STRING', 'value' => 'x'],
             ['id' => '1', 'key' => 'no-version', 'type' => 'STRING', 'value' => 'x'],
             ['version' => null] + self::feature('null-version', 'STRING', 'x'),
+            ['version' => 'kwong'] + self::feature('text-version', 'STRING', 'x'),
+            ['version' => '5'] + self::feature('quoted-version', 'STRING', 'x'),
             self::feature('no-type', 'CHAR-SIU', 'x'),
             self::feature('123', 'STRING', 'a key PHP makes an integer'),
         ]);
         $client = self::client(new FeatureHubProvider(self::API_KEY, $store));
 
-        foreach (['no-id', 'no-version', 'null-version', 'no-type'] as $key) {
+        foreach (['no-id', 'no-version', 'null-version', 'text-version', 'quoted-version', 'no-type'] as $key) {
             $this->assertSame('skipped', $client->getStringValue($key, 'skipped'));
         }
         $this->assertSame('a key PHP makes an integer', $client->getStringValue('123', ''));

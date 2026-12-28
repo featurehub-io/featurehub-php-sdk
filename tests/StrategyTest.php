@@ -321,6 +321,17 @@ final class StrategyTest extends TestCase
             ['tofu', '1.2.3', null],
             ['1.2.3.4', '1.2.3', null],
             ['1.x || tofu', '1.2.3', null],
+            // rollout-strategies.yaml vectors: build metadata, and alternatives that are any version
+            ['^1.2+build', '1.3.0', true],
+            ['^1.2+build', '2.0.0', false],
+            ['* || >=1.2.3-beta', '1.2.3-beta', false],
+            ['>=0.0.0 || >=1.2.3-beta', '1.2.3-beta', false],
+            ['>=1.2.3-beta || ^3.0.0', '1.2.3-beta', true],
+            // more than the largest number a version can have
+            ['^9007199254740992', '1.2.3', null],
+            ['^99999999999999999999', '1.2.3', null],
+            ['~1.99999999999999999999', '1.2.3', null],
+            ['<=1.2.99999999999999999999', '1.2.3', null],
         ];
     }
 
