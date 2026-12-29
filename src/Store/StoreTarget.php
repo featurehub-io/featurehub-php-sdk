@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace FeatureHub\Sdk\Store;
 
 use InvalidArgumentException;
+use SensitiveParameter;
 
 /**
  * The environment whose features a store is asked for.
@@ -16,7 +17,7 @@ final class StoreTarget
     /**
      * @throws InvalidArgumentException if it is several API keys, or names no environment
      */
-    public function __construct(public readonly string $apiKey)
+    public function __construct(#[SensitiveParameter] string $apiKey)
     {
         if (preg_match('/[\s,]/', $apiKey) === 1) {
             throw new InvalidArgumentException('FeatureHub needs a single API key, for one environment');

@@ -10,6 +10,7 @@ use Predis\PredisException;
 use Redis;
 use RedisException;
 use RuntimeException;
+use SensitiveParameter;
 use Throwable;
 use UnexpectedValueException;
 
@@ -37,7 +38,7 @@ final class RedisFeatureStore implements FeatureStore
      *     it does not try again
      */
     public function __construct(
-        private readonly Redis|ClientInterface|Closure $client,
+        #[SensitiveParameter] private readonly Redis|ClientInterface|Closure $client,
         private readonly string $prefix = 'featurehub',
     ) {
     }
@@ -46,14 +47,14 @@ final class RedisFeatureStore implements FeatureStore
     {
         $key = $this->featuresKey($target) . '_sha';
 
-        return self::text($this->read(fn (Redis|ClientInterface $client) => $client->get($key)));
+        return self::text($this->read(static fn (Redis|ClientInterface $client) => $client->get($key)));
     }
 
     public function load(StoreTarget $target): ?StoredFeatures
     {
         $key = $this->featuresKey($target);
         // read together, as writers set them together: the sha is always that of these features
-        $values = $this->read(fn (Redis|ClientInterface $client) => $client->mget([$key . '_sha', $key]));
+        $values = $this->read(static fn (Redis|ClientInterface $client) => $client->mget([$key . '_sha', $key]));
         $sha = self::text($values[0] ?? null);
         $json = self::text($values[1] ?? null);
         if ($sha === null || $json === null) {
