@@ -119,6 +119,11 @@ Do not set a serializer, compression or key prefix on the Redis client. Redis Cl
   `Psr\Log\LoggerInterface` given as `logger:`. For Redis that is only the kind of error, such as `WRONGPASS`, as its
   own messages can repeat the password. With no features at all, evaluations return your default value with the
   error `PROVIDER_NOT_READY`.
+- What a Redis client, or anything else you give the provider, writes or holds is your responsibility. phpredis raises
+  PHP warnings, which go wherever PHP's errors do and can contain the host you gave it, so give the password to
+  `auth()`, not in the host. An error reporter that sends everything in a stack trace's arguments can reach your client
+  through the provider, and with Predis its password, so turn that off, or set PHP's `zend.exception_ignore_args` to
+  `On`.
 
 `$provider->isReady()` tells you whether there are any features, for a health check.
 

@@ -21,6 +21,7 @@ use OpenFeature\interfaces\provider\ErrorCode;
 use OpenFeature\interfaces\provider\Reason;
 use OpenFeature\interfaces\provider\ResolutionDetails;
 use Psr\Log\LoggerInterface;
+use SensitiveParameter;
 use Throwable;
 use UnexpectedValueException;
 
@@ -68,8 +69,8 @@ final class FeatureHubProvider extends AbstractProvider
      *     no environment, or there are no stores
      */
     public function __construct(
-        ?string $apiKey,
-        FeatureStore|array $stores,
+        #[SensitiveParameter] ?string $apiKey,
+        #[SensitiveParameter] FeatureStore|array $stores,
         private readonly float $refreshInterval = 5.0,
         ?LoggerInterface $logger = null,
     ) {
@@ -123,13 +124,17 @@ final class FeatureHubProvider extends AbstractProvider
         bool $defaultValue,
         ?EvaluationContext $context = null,
     ): ResolutionDetails {
-        return $this->resolve($flagKey, FeatureState::BOOLEAN, $defaultValue, $context, fn (mixed $value) => match (
-            $value
-        ) {
-            true, 'true' => true,
-            false, 'false' => false,
-            default => throw self::mismatch('a boolean'),
-        });
+        return $this->resolve(
+            $flagKey,
+            FeatureState::BOOLEAN,
+            $defaultValue,
+            $context,
+            static fn (mixed $value) => match ($value) {
+                true, 'true' => true,
+                false, 'false' => false,
+                default => throw self::mismatch('a boolean'),
+            },
+        );
     }
 
     public function resolveStringValue(
@@ -142,7 +147,9 @@ final class FeatureHubProvider extends AbstractProvider
             FeatureState::STRING,
             $defaultValue,
             $context,
-            fn (mixed $value) => is_scalar($value) ? JsValue::toString($value) : throw self::mismatch('a string'),
+            static fn (mixed $value) => is_scalar($value)
+                ? JsValue::toString($value)
+                : throw self::mismatch('a string'),
         );
     }
 
@@ -156,7 +163,7 @@ final class FeatureHubProvider extends AbstractProvider
             FeatureState::NUMBER,
             $defaultValue,
             $context,
-            function (mixed $value): int {
+            static function (mixed $value): int {
                 $number = is_string($value) && is_numeric($value) ? $value + 0 : $value;
                 // a float is only in the range of an integer from -2^63 up to, but not including, 2^63
                 if (is_float($number) && floor($number) === $number && $number >= -(2 ** 63) && $number < 2 ** 63) {
@@ -178,7 +185,7 @@ final class FeatureHubProvider extends AbstractProvider
             FeatureState::NUMBER,
             $defaultValue,
             $context,
-            fn (mixed $value) => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value))
+            static fn (mixed $value) => is_int($value) || is_float($value) || (is_string($value) && is_numeric($value))
                 ? (float) $value
                 : throw self::mismatch('a number'),
         );
@@ -197,7 +204,7 @@ final class FeatureHubProvider extends AbstractProvider
             FeatureState::JSON,
             $defaultValue,
             $context,
-            function (mixed $value): array {
+            static function (mixed $value): array {
                 if (is_string($value)) {
                     try {
                         $decoded = json_decode($value, true, flags: JSON_THROW_ON_ERROR);
