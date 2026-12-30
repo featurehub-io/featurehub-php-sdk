@@ -1,0 +1,75 @@
+name: Publish to Packagist
+
+# Packagist has no uploads: it reads versions from this repository's git tags. This tests the tag of a GitHub release,
+# tells Packagist to read it, and checks that it did. See HOWTORELEASE.md
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    name: check the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The tag is a version that Packagist accepts
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|RC)[0-9]+)?$ ]]; then
+            echo "::error::'$TAG' is not a version such as v1.2.3 or v1.2.3-RC1"
+            exit 1
+          fi
+
+  test:
+    needs: check
+    uses: ./.github/workflows/build.yaml
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: packagist
+      url: https://packagist.org/packages/featurehub/php-sdk
+    steps:
+      - name: Tell Packagist to read the new tag
+        env:
+          PACKAGIST_USERNAME: ${{ secrets.PACKAGIST_USERNAME }}
+          PACKAGIST_TOKEN: ${{ secrets.PACKAGIST_TOKEN }}
+        run: |
+          if [[ -z "$PACKAGIST_USERNAME" || -z "$PACKAGIST_TOKEN" ]]; then
+            echo "::error::set the secrets PACKAGIST_USERNAME and PACKAGIST_TOKEN: see HOWTORELEASE.md"
+            exit 1
+          fi
+          curl --silent --show-error --fail-with-body --max-time 60 \
+            --header 'Content-Type: application/json' \
+            --header "Authorization: Bearer $PACKAGIST_USERNAME:$PACKAGIST_TOKEN" \
+            --data '{"repository":"https://packagist.org/packages/featurehub/php-sdk"}' \
+            https://packagist.org/api/update-package
+
+      - name: Wait until Composer can install it
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          for _ in {1..40}; do
+            commit=$(curl --silent --fail --max-time 20 https://repo.packagist.org/p2/featurehub/php-sdk.json \
+              | jq -r --arg tag "$TAG" \
+                '.packages["featurehub/php-sdk"][]? | select(.version == $tag) | .source.reference' || true)
+            if [[ "$commit" == "$GITHUB_SHA" ]]; then
+              echo "$TAG is on Packagist, from $commit"
+              exit 0
+            elif [[ -n "$commit" ]]; then
+              echo "::error::Packagist has $TAG from another commit, $commit. Release a new version instead"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::Packagist was told of $TAG but does not have it after 10 minutes: see the package's page there"
+          exit 1
