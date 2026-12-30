@@ -192,3 +192,9 @@ composer install
 composer test                       # add REDIS_HOST=localhost to run the Redis tests too
 composer analyse
 ```
+
+[HOWTORELEASE.md](HOWTORELEASE.md) describes how a new version is published.
+
+## License
+
+[MIT](LICENSE)

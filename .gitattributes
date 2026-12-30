@@ -1,0 +1,11 @@
+# left out of what Composer downloads: applications need only src, composer.json, the README and the license
+/.dockerignore     export-ignore
+/.gitattributes    export-ignore
+/.github           export-ignore
+/.gitignore        export-ignore
+/HOWTORELEASE.md   export-ignore
+/examples          export-ignore
+/phpstan.neon      export-ignore
+/phpunit.xml       export-ignore
+/state-service     export-ignore
+/tests             export-ignore
