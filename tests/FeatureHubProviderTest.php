@@ -18,6 +18,7 @@ use OpenFeature\interfaces\flags\Client;
 use OpenFeature\interfaces\flags\EvaluationDetails;
 use OpenFeature\OpenFeatureAPI;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use ReflectionMethod;
@@ -360,6 +361,76 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame('durian', $fiber->getReturn());
         $store->suspending = false;
         $this->assertSame('durian', $client->getStringValue('ling', ''));
+    }
+
+    /** @return array<string, array{bool, bool}> */
+    public static function whatIsLogged(): array
+    {
+        return [
+            'a failure, one coroutine' => [true, false],
+            'a failure, another coroutine' => [true, true],
+            'an invalid feature, one coroutine' => [false, false],
+            'an invalid feature, another coroutine' => [false, true],
+        ];
+    }
+
+    /**
+     * featurehub-protocol.yaml repository.connection_events.no_locks, loggers: in a Swoole coroutine a flag read
+     * during the first load waits for that load, which must not be waiting for the logger
+     */
+    #[DataProvider('whatIsLogged')]
+    #[RunInSeparateProcess]
+    public function testALoggerCanReadAFlagInACoroutine(bool $failing, bool $inAnother): void
+    {
+        class_alias(FiberCoroutine::class, 'Swoole\\Coroutine');
+        $store = new ArrayStore([self::feature('ling', 'STRING', 'mango'), ['key' => 'tofu']]);
+        $store->failing = $failing;
+        $logger = new FlagReadingLogger($inAnother);
+        // 0, so that a flag read by the logger checks the store, and could be logged, again
+        $provider = new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0, logger: $logger);
+        $logger->client = $client = self::client($provider);
+
+        $expected = $failing ? 'none' : 'mango';
+        $this->assertSame($expected, FiberCoroutine::run(fn () => $client->getStringValue('ling', 'none')));
+        $this->assertSame([$expected], $logger->values);
+
+        // and the next problem is logged
+        $store->failing = false;
+        $store->write([self::feature('ling', 'STRING', 'durian'), ['key' => 'tofu']], 'sha-2');
+        $this->assertSame('durian', FiberCoroutine::run(fn () => $client->getStringValue('ling', 'none')));
+        $this->assertSame([$expected, 'durian'], $logger->values);
+    }
+
+    public function testALoggerThatThrowsDoesNotStopLaterLogs(): void
+    {
+        $store = new ArrayStore();
+        $store->failing = true;
+        $logger = new class extends AbstractLogger {
+            /** @var list<string> */
+            public array $messages = [];
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                $this->messages[] = (string) $message;
+                throw new \RuntimeException('always wonder');
+            }
+        };
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0, logger: $logger));
+        $this->assertSame('none', $client->getStringValue('ling', 'none'));
+        $this->assertSame('none', $client->getStringValue('ling', 'none'));
+        $failures = array_filter($logger->messages, fn ($message) => str_starts_with($message, 'failed to read'));
+        $this->assertCount(2, $failures);
+    }
+
+    /** featurehub-protocol.yaml repository.update_rule_other_feature: only reading the store, it takes the last */
+    public function testTheLastOfTwoFeaturesWithTheSameKeyIsUsed(): void
+    {
+        $ling = ['id' => '1', 'version' => 2] + self::feature('kwong', 'STRING', 'mango');
+        $orm = ['id' => '2', 'version' => 1] + self::feature('kwong', 'STRING', 'durian');
+        foreach (['durian' => [$ling, $orm], 'mango' => [$orm, $ling]] as $last => $set) {
+            $client = self::client(new FeatureHubProvider(self::API_KEY, new ArrayStore($set)));
+            $this->assertSame($last, $client->getStringValue('kwong', 'none'));
+        }
     }
 
     public function testAFailingStoreIsNotRetriedForEveryFlag(): void
