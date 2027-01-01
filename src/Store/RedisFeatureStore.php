@@ -31,6 +31,9 @@ final class RedisFeatureStore implements FeatureStore
 
     private Redis|ClientInterface|null $connected = null;
 
+    /** @phpstan-ignore property.onlyWritten (only held, until the provider lets go of it) */
+    private Redis|ClientInterface|null $failed = null;
+
     /**
      * @param Redis|ClientInterface|Closure(): (Redis|ClientInterface) $client a closure is only called when features
      *     are first needed, and a failure to connect in it is handled like any other failure of the store. It is called
@@ -41,6 +44,16 @@ final class RedisFeatureStore implements FeatureStore
         #[SensitiveParameter] private readonly Redis|ClientInterface|Closure $client,
         private readonly string $prefix = 'featurehub',
     ) {
+    }
+
+    /**
+     * Lets go of a client that failed, which can run its destructor. The provider calls it once it is not reading.
+     *
+     * @internal
+     */
+    public function releaseFailedClient(): void
+    {
+        $this->failed = null;
     }
 
     public function sha(StoreTarget $target): ?string
@@ -89,6 +102,7 @@ final class RedisFeatureStore implements FeatureStore
 
             return $error === null ? $value : throw new RedisException($error);
         } catch (Throwable $e) {
+            $this->failed = $this->connected;
             $this->connected = null;
             throw new RuntimeException('Redis could not be read: ' . self::kindOf($e));
         }
