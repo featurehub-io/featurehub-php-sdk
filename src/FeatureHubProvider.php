@@ -21,6 +21,7 @@ use OpenFeature\interfaces\provider\ErrorCode;
 use OpenFeature\interfaces\provider\Reason;
 use OpenFeature\interfaces\provider\ResolutionDetails;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use SensitiveParameter;
 use Throwable;
 use UnexpectedValueException;
@@ -55,6 +56,11 @@ final class FeatureHubProvider extends AbstractProvider
     private float $nextRefresh = 0;
 
     private bool $refreshing = false;
+
+    /** @var list<array{string, string, array<string, mixed>}> still to be logged: level, message, context */
+    private array $problems = [];
+
+    private bool $logging = false;
 
     /**
      * @param string|null $apiKey a client evaluated API key (one containing a *); if null, the environment variable
@@ -335,8 +341,29 @@ final class FeatureHubProvider extends AbstractProvider
             // counted from now, so a store that is slow to fail does not slow down every flag
             $this->nextRefresh = hrtime(true) / 1e9 + $this->refreshInterval;
         }
+        $this->logProblems();
 
         return $this->features;
+    }
+
+    /** Logs what went wrong in a refresh, after it: a logger may read a flag, which can wait for the refresh to end */
+    private function logProblems(): void
+    {
+        $problems = $this->problems;
+        $this->problems = [];
+        if ($this->logging) {
+            // a flag the logger read has refreshed as well. Logging that could go on for ever
+            return;
+        }
+
+        $this->logging = true;
+        try {
+            foreach ($problems as [$level, $message, $context]) {
+                $this->logger?->log($level, $message, $context);
+            }
+        } finally {
+            $this->logging = false;
+        }
     }
 
     private function refresh(): void
@@ -354,11 +381,11 @@ final class FeatureHubProvider extends AbstractProvider
                     }
                 }
             } catch (Throwable $e) {
-                $this->logger?->error('failed to read features from {store}: {message}', [
+                $this->problems[] = [LogLevel::ERROR, 'failed to read features from {store}: {message}', [
                     'store' => $store::class,
                     'message' => $e->getMessage(),
                     'exception' => $e,
-                ]);
+                ]];
             }
             if ($held !== null) {
                 return;
@@ -391,7 +418,7 @@ final class FeatureHubProvider extends AbstractProvider
         foreach ($stored->features as $json) {
             $feature = FeatureState::fromJson($json);
             if ($feature === null) {
-                $this->logger?->warning('ignoring an invalid feature in a store');
+                $this->problems[] = [LogLevel::WARNING, 'ignoring an invalid feature in a store', []];
                 continue;
             }
             $features[$feature->key] = $feature;
