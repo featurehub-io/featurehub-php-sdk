@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace FeatureHub\Sdk\Tests;
 
+use Closure;
 use DateTime;
 use FeatureHub\Sdk\FeatureHubProvider;
 use Fiber;
 use FeatureHub\Sdk\FeatureState;
 use FeatureHub\Sdk\Interceptor\InterceptedValue;
 use FeatureHub\Sdk\Interceptor\ValueInterceptor;
+use FeatureHub\Sdk\Store\RedisFeatureStore;
 use FeatureHub\Sdk\Strategy\ApplyFeature;
 use InvalidArgumentException;
 use OpenFeature\implementation\flags\Attributes;
@@ -22,6 +24,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\AbstractLogger;
 use ReflectionMethod;
+use RuntimeException;
 
 final class FeatureHubProviderTest extends TestCase
 {
@@ -401,6 +404,61 @@ final class FeatureHubProviderTest extends TestCase
         $this->assertSame([$expected, 'durian'], $logger->values);
     }
 
+    /** featurehub-protocol.yaml repository.connection_events.no_locks */
+    #[RunInSeparateProcess]
+    public function testConnectingToAStoreCanReadAFlagInACoroutine(): void
+    {
+        class_alias(FiberCoroutine::class, 'Swoole\\Coroutine');
+        $client = null;
+        $values = [];
+        $store = new RedisFeatureStore(function () use (&$client, &$values): never {
+            $values[] = $client?->getStringValue('ling', 'none');
+            throw new RuntimeException('keep silent');
+        });
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+
+        $this->assertSame('none', FiberCoroutine::run(fn () => $client->getStringValue('ling', 'none')));
+        $this->assertSame(['none'], $values);
+    }
+
+    /** featurehub-protocol.yaml repository.connection_events.no_locks: letting go of what the application supplied */
+    #[RunInSeparateProcess]
+    public function testAFailedRedisClientCanReadAFlagAsItIsDestroyed(): void
+    {
+        class_alias(FiberCoroutine::class, 'Swoole\\Coroutine');
+        $client = null;
+        $values = [];
+        $done = false;
+        $destroyed = function () use (&$client, &$values, &$done): void {
+            if ($done) {
+                // reading a flag made another client, that failed as well
+                return;
+            }
+            $done = true;
+            $values[] = FiberCoroutine::run(fn () => $client?->getStringValue('ling', 'none'));
+        };
+        $store = new RedisFeatureStore(fn () => new class ($destroyed) extends \Predis\Client {
+            public function __construct(private readonly Closure $destroyed)
+            {
+                parent::__construct();
+            }
+
+            public function __call($commandID, $arguments)
+            {
+                throw new RuntimeException('keep silent');
+            }
+
+            public function __destruct()
+            {
+                ($this->destroyed)();
+            }
+        });
+        $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0));
+
+        $this->assertSame('none', FiberCoroutine::run(fn () => $client->getStringValue('ling', 'none')));
+        $this->assertSame(['none'], $values);
+    }
+
     public function testALoggerThatThrowsDoesNotStopLaterLogs(): void
     {
         $store = new ArrayStore();
@@ -412,7 +470,7 @@ final class FeatureHubProviderTest extends TestCase
             public function log($level, string|\Stringable $message, array $context = []): void
             {
                 $this->messages[] = (string) $message;
-                throw new \RuntimeException('always wonder');
+                throw new RuntimeException('always wonder');
             }
         };
         $client = self::client(new FeatureHubProvider(self::API_KEY, $store, refreshInterval: 0, logger: $logger));

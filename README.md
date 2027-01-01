@@ -83,7 +83,9 @@ failed to reconnect it does not try again, so a connection you pass in yourself 
 by itself.
 
 With Swoole, do not share the connection with the rest of your application, as two coroutines cannot use one at the same
-time. The provider only reads from one coroutine at a time.
+time. The provider only reads from one coroutine at a time. Until it has its first features, other coroutines that
+evaluate a flag wait for that read, so the function that connects, or a store of your own, must not wait for one
+of them.
 
 For a password or TLS, configure the Redis client you pass in. With Predis:
 

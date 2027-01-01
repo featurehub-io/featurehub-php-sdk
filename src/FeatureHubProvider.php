@@ -7,6 +7,7 @@ namespace FeatureHub\Sdk;
 use Closure;
 use FeatureHub\Sdk\Interceptor\ValueInterceptor;
 use FeatureHub\Sdk\Store\FeatureStore;
+use FeatureHub\Sdk\Store\RedisFeatureStore;
 use FeatureHub\Sdk\Store\StoredFeatures;
 use FeatureHub\Sdk\Store\StoreTarget;
 use FeatureHub\Sdk\Strategy\ApplyFeature;
@@ -57,10 +58,13 @@ final class FeatureHubProvider extends AbstractProvider
 
     private bool $refreshing = false;
 
+    /** the Swoole coroutine that is refreshing, if it is in one */
+    private ?int $refreshingIn = null;
+
     /** @var list<array{string, string, array<string, mixed>}> still to be logged: level, message, context */
     private array $problems = [];
 
-    private bool $logging = false;
+    private bool $finishing = false;
 
     /**
      * @param string|null $apiKey a client evaluated API key (one containing a *); if null, the environment variable
@@ -326,14 +330,18 @@ final class FeatureHubProvider extends AbstractProvider
     private function features(): ?array
     {
         // only one coroutine reads the stores at a time, as they cannot share a connection. Meanwhile the others use
-        // the features held, or wait for the first
-        while ($this->refreshing && $this->features === null && self::letOthersRun()) {
+        // the features held, or wait for the first: but not in code of the application's that the refresh itself runs
+        while (
+            $this->refreshing && $this->features === null && self::coroutineId() !== $this->refreshingIn
+            && self::letOthersRun()
+        ) {
         }
         if ($this->refreshing || hrtime(true) / 1e9 < $this->nextRefresh) {
             return $this->features;
         }
 
         $this->refreshing = true;
+        $this->refreshingIn = self::coroutineId();
         try {
             $this->refresh();
         } finally {
@@ -341,28 +349,36 @@ final class FeatureHubProvider extends AbstractProvider
             // counted from now, so a store that is slow to fail does not slow down every flag
             $this->nextRefresh = hrtime(true) / 1e9 + $this->refreshInterval;
         }
-        $this->logProblems();
+        $this->afterRefresh();
 
         return $this->features;
     }
 
-    /** Logs what went wrong in a refresh, after it: a logger may read a flag, which can wait for the refresh to end */
-    private function logProblems(): void
+    /**
+     * Logs what went wrong in a refresh and lets go of failed Redis clients, after it: a logger, or a client's
+     * destructor, may read a flag, which can wait for the refresh to end
+     */
+    private function afterRefresh(): void
     {
         $problems = $this->problems;
         $this->problems = [];
-        if ($this->logging) {
-            // a flag the logger read has refreshed as well. Logging that could go on for ever
+        if ($this->finishing) {
+            // a flag that one of them read has refreshed as well. Doing this again could go on for ever
             return;
         }
 
-        $this->logging = true;
+        $this->finishing = true;
         try {
             foreach ($problems as [$level, $message, $context]) {
                 $this->logger?->log($level, $message, $context);
             }
+            foreach ($this->stores as $store) {
+                if ($store instanceof RedisFeatureStore) {
+                    $store->releaseFailedClient();
+                }
+            }
         } finally {
-            $this->logging = false;
+            $this->finishing = false;
         }
     }
 
@@ -396,15 +412,29 @@ final class FeatureHubProvider extends AbstractProvider
     /** Waits a moment, in a Swoole coroutine. Anywhere else that would block the rest, so it returns false */
     private static function letOthersRun(): bool
     {
+        $coroutine = self::coroutineClass();
+        $coroutine !== null && $coroutine::sleep(0.001);
+
+        return $coroutine !== null;
+    }
+
+    private static function coroutineId(): ?int
+    {
+        $coroutine = self::coroutineClass();
+
+        return $coroutine === null ? null : $coroutine::getCid();
+    }
+
+    /** Swoole's class for coroutines, if this is in one */
+    private static function coroutineClass(): ?string
+    {
         foreach (['Swoole\\Coroutine', 'OpenSwoole\\Coroutine'] as $coroutine) {
             if (class_exists($coroutine, false) && $coroutine::getCid() > 0) {
-                $coroutine::sleep(0.001);
-
-                return true;
+                return $coroutine;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
